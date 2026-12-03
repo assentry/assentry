@@ -38,7 +38,14 @@ export const VERIFICATION_PATH = "/.well-known/assentry-domain-verification";
 
 export type VerifyDomainOutcome =
   | { ok: true; verifiedAt: Date }
-  | { ok: false; error: "no_domain" | "taken" | "unreachable" | "token_mismatch"; detail?: string };
+  | { ok: false; error: "no_domain" | "taken" | "token_mismatch" }
+  | { ok: false; error: "unreachable"; why: UnreachableReason };
+
+/** Why the site couldn't be checked, so the console can say it in plain words. */
+export type UnreachableReason =
+  | { kind: "not_public" }
+  | { kind: "no_answer" }
+  | { kind: "status"; status: number };
 
 /**
  * Checks the developer controls the app's domain: the site (via the SDK)
@@ -63,7 +70,7 @@ export async function verifyPartnerDomain(partnerId: string): Promise<VerifyDoma
   const host = partner.domain.split(":")[0];
   const scheme = LOCAL_HOSTS.has(host) ? "http" : "https";
   if (!LOCAL_HOSTS.has(host) && !(await resolvesToPublicAddress(host))) {
-    return { ok: false, error: "unreachable", detail: "the domain doesn't point to a public address" };
+    return { ok: false, error: "unreachable", why: { kind: "not_public" } };
   }
   let body: string;
   try {
@@ -72,10 +79,10 @@ export async function verifyPartnerDomain(partnerId: string): Promise<VerifyDoma
       signal: AbortSignal.timeout(8000),
       headers: { "User-Agent": "Assentry-Domain-Verification/1" },
     });
-    if (!res.ok) return { ok: false, error: "unreachable", detail: `the site answered ${res.status}` };
+    if (!res.ok) return { ok: false, error: "unreachable", why: { kind: "status", status: res.status } };
     body = (await readCapped(res, 1024)).trim();
-  } catch (err) {
-    return { ok: false, error: "unreachable", detail: err instanceof Error ? err.message : String(err) };
+  } catch {
+    return { ok: false, error: "unreachable", why: { kind: "no_answer" } };
   }
   if (body !== partner.domainVerificationToken) return { ok: false, error: "token_mismatch" };
 

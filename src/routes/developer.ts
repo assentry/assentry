@@ -3,7 +3,7 @@ import { Router } from "express";
 import { z } from "zod";
 import { DeveloperRequest, requireDeveloper, signDeveloperSession } from "../lib/developerAuth";
 import { prisma } from "../lib/prisma";
-import { newVerificationToken, normaliseDomain, verifyPartnerDomain } from "../lib/domain";
+import { newVerificationToken, normaliseDomain, verifyPartnerDomain, type UnreachableReason } from "../lib/domain";
 import { CUSTOM_KEY_PATTERN, FIELD_TYPES, standardField } from "../lib/fields";
 import { generateSecret, hashSecret } from "../lib/secrets";
 import {
@@ -268,20 +268,44 @@ apps.post("/:id/verify-domain", async (req: DeveloperRequest, res) => {
 
   const outcome = await verifyPartnerDomain(existing.id);
   if (!outcome.ok) {
-    const messages = {
-      no_domain: "Set the app's domain first.",
-      taken: "That domain is already verified by another account.",
-      unreachable:
-        outcome.detail === "the site answered 401"
-          ? `${existing.domain} couldn't get its verification token: Assentry refused the site's API key. Make sure the site is running with this app's current key (and has finished redeploying), then try again.`
-          : `Couldn't fetch the verification file from ${existing.domain}${outcome.detail ? ` (${outcome.detail})` : ""}. Is the site deployed with @assentry/sdk 0.8 or later and assentryDiscovery({ partnerName, assentry })?`,
-      token_mismatch: `${existing.domain} is serving a different verification token. Check the site uses this app's API key.`,
-    };
-    return res.status(422).json({ error: messages[outcome.error] });
+    const site = existing.domain ?? "your site";
+    const error =
+      "why" in outcome
+        ? unreachableMessage(site, outcome.why)
+        : outcome.error === "no_domain"
+          ? "Add your site's domain first."
+          : outcome.error === "taken"
+            ? "That domain is already verified by another account."
+            : `${site} is set up for a different Assentry app. Put this app's API key on the site, deploy it, then click Verify again.`;
+    return res.status(422).json({ error });
   }
   const app = await prisma.partner.findUnique({ where: { id: existing.id }, select: appSelect });
   res.json({ app });
 });
+
+/** Plain words for why a domain couldn't be checked: what happened and what to do next. */
+function unreachableMessage(site: string, why: UnreachableReason): string {
+  if (why.kind === "not_public") {
+    return `${site} isn't a live website yet. Check the domain is spelled right and the site is online, then click Verify again.`;
+  }
+  if (why.kind === "no_answer") {
+    return `We couldn't reach ${site}. Check the site is online, then click Verify again.`;
+  }
+  const { status } = why;
+  if (status === 404) {
+    return `We couldn't find Assentry on ${site}. This usually means the site hasn't been deployed with Assentry yet. Deploy it, wait for it to finish, then click Verify again.`;
+  }
+  if (status === 401) {
+    return `${site} is using the wrong Assentry key. Put this app's current API key on the site, deploy it, then click Verify again.`;
+  }
+  if (status >= 300 && status < 400) {
+    return `${site} sends visitors to a different address. Use the exact address your site opens on as the domain, then click Verify again.`;
+  }
+  if (status >= 500) {
+    return `${site} had a problem when we checked it. Make sure the site is working, then click Verify again.`;
+  }
+  return `${site} didn't let us check it. Make sure the site is public and deployed with Assentry, then click Verify again.`;
+}
 
 function firstIssue(error: z.ZodError): string {
   const issue = error.issues[0];
