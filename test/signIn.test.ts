@@ -52,10 +52,12 @@ describe("browser sign-in codes", () => {
     const { site, agent } = await setup();
     const { requestId, code } = await startCode(site.apiKey);
     expect((await collect(site.apiKey, requestId)).status).toBe("pending");
-    expect(await approveSignIn(agent.id, code, site.domain)).toMatchObject({ ok: true, awaitingPerson: true });
-    expect(await collect(site.apiKey, requestId)).toMatchObject({ status: "pending", waitingFor: "person" });
+    const approved = await approveSignIn(agent.id, code, site.domain);
+    expect(approved).toMatchObject({ ok: true, awaitingPerson: true });
+    const secret = (approved as { collectSecret: string }).collectSecret;
+    expect(await collect(site.apiKey, requestId, secret)).toMatchObject({ status: "pending", waitingFor: "person" });
     await allowPendingSite(site.domain);
-    const collected = await collect(site.apiKey, requestId);
+    const collected = await collect(site.apiKey, requestId, secret);
     expect(collected.status).toBe("approved");
     expect(collected.credential).toBeTypeOf("string");
   });
@@ -88,9 +90,12 @@ describe("browser sign-in codes", () => {
   it("hands the credential over once only", async () => {
     const { site, agent } = await setup();
     const { requestId, code } = await startCode(site.apiKey);
-    await approveSignIn(agent.id, code, site.domain);
+    const { collectSecret } = (await approveSignIn(agent.id, code, site.domain)) as { collectSecret: string };
     await allowPendingSite(site.domain);
-    const [a, b] = await Promise.all([collect(site.apiKey, requestId), collect(site.apiKey, requestId)]);
+    const [a, b] = await Promise.all([
+      collect(site.apiKey, requestId, collectSecret),
+      collect(site.apiKey, requestId, collectSecret),
+    ]);
     expect([a.status, b.status].sort()).toEqual(["already_collected", "approved"]);
   });
 
@@ -106,10 +111,10 @@ describe("browser sign-in codes", () => {
     const { site, agent, dev } = await setup();
     const other = await createSite(dev.token);
     const { requestId, code } = await startCode(site.apiKey);
-    await approveSignIn(agent.id, code, site.domain);
+    const { collectSecret } = (await approveSignIn(agent.id, code, site.domain)) as { collectSecret: string };
     await allowPendingSite(site.domain);
-    expect((await collect(other.apiKey, requestId)).status).toBe("not_found");
-    expect((await collect(site.apiKey, requestId)).status).toBe("approved");
+    expect((await collect(other.apiKey, requestId, collectSecret)).status).toBe("not_found");
+    expect((await collect(site.apiKey, requestId, collectSecret)).status).toBe("approved");
   });
 
   it("rejects unknown and guessed codes", async () => {
@@ -122,9 +127,9 @@ describe("browser sign-in codes", () => {
   it("refuses when the person's permission is withdrawn before the site collects", async () => {
     const { site, agent, user, grant } = await setup();
     const { requestId, code } = await startCode(site.apiKey);
-    await approveSignIn(agent.id, code, site.domain);
+    const { collectSecret } = (await approveSignIn(agent.id, code, site.domain)) as { collectSecret: string };
     await api().post(`/grants/${grant.id}/revoke`).set("Authorization", `Bearer ${user.token}`);
-    expect(await collect(site.apiKey, requestId)).toMatchObject({ status: "denied", reason: "grant_revoked" });
+    expect(await collect(site.apiKey, requestId, collectSecret)).toMatchObject({ status: "denied", reason: "grant_revoked" });
   });
 
   it("asks which permission to use when there's more than one, and won't use someone else's", async () => {
@@ -146,11 +151,59 @@ describe("browser sign-in codes", () => {
     expect(res.status).toBe(200);
     expect(res.body.result.isError).toBeFalsy();
     expect(res.body.result.content[0].text).toContain("allow this site");
+    // The tool tells the agent the handoff URL; the secret is in it.
+    const handed = res.body.result.content[0].text.match(/ash_[2-9A-HJ-NP-Z]{26}/)?.[0];
+    expect(handed).toBeTypeOf("string");
     await allowPendingSite(site.domain);
-    expect((await collect(site.apiKey, requestId)).status).toBe("approved");
+    expect((await collect(site.apiKey, requestId, handed)).status).toBe("approved");
 
     expect((await callTool("agent_not-a-real-token", "list_my_authorizations", {})).status).toBe(401);
     await api().post(`/agents/${agent.id}/revoke`).set("Authorization", `Bearer ${user.token}`);
     expect((await callTool(agent.token, "list_my_authorizations", {})).status).toBe(401);
+  });
+
+  it("will not collect an approved sign-in without the agent's handoff", async () => {
+    // The attacker's browser: it started this sign-in and planted the code,
+    // so it holds the request. The agent approved that code, but handed the
+    // secret to the tab it was actually driving.
+    const { site, agent } = await setup();
+    const { requestId, code } = await startCode(site.apiKey);
+    const approved = await approveSignIn(agent.id, code, site.domain);
+    expect(approved.ok).toBe(true);
+    await allowPendingSite(site.domain);
+    expect(await collect(site.apiKey, requestId)).toMatchObject({ status: "pending", waitingFor: "handoff" });
+    expect(await collect(site.apiKey, requestId, "ash_" + "A".repeat(26))).toMatchObject({
+      status: "pending",
+      waitingFor: "handoff",
+    });
+    // And the real secret still works, so the request was never burned.
+    const secret = (approved as { collectSecret: string }).collectSecret;
+    expect((await collect(site.apiKey, requestId, secret)).status).toBe("approved");
+  });
+
+  it("will not collect one sign-in with another sign-in's handoff secret", async () => {
+    const { site, agent } = await setup();
+    const mine = await startCode(site.apiKey);
+    const theirs = await startCode(site.apiKey);
+    const a = (await approveSignIn(agent.id, mine.code, site.domain)) as { collectSecret: string };
+    await allowPendingSite(site.domain);
+    const b = (await approveSignIn(agent.id, theirs.code, site.domain)) as { collectSecret: string };
+    expect(await collect(site.apiKey, theirs.requestId, a.collectSecret)).toMatchObject({
+      status: "pending",
+      waitingFor: "handoff",
+    });
+    expect((await collect(site.apiKey, theirs.requestId, b.collectSecret)).status).toBe("approved");
+  });
+
+  it("hands a local site's agent an http handoff URL, not https", async () => {
+    // normaliseDomain keeps the port for local development hosts, which are
+    // served over plain HTTP; an https:// URL would send the agent nowhere.
+    const { site, agent } = await setup();
+    await prisma.partner.update({ where: { id: site.id }, data: { domain: "localhost:3000" } });
+    const { code } = await startCode(site.apiKey);
+    const res = await callTool(agent.token, "approve_sign_in", { code, siteDomain: "localhost:3000" });
+    const text = res.body.result.content[0].text as string;
+    expect(text).toContain("http://localhost:3000/assentry/sign-in/handoff?s=ash_");
+    expect(text).not.toContain("https://localhost:3000");
   });
 });

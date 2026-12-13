@@ -24,7 +24,7 @@ What an attacker could want from Assentry, how each attempt is stopped, and what
 |---|---|
 | Guess a sign-in code | `asq_` + 52 random symbols (about 258 bits). Only a SHA-256 fingerprint is stored. Codes expire after 5 minutes. |
 | Get a person's details through a malicious site plus a prompt injection | The person allows each site once, in the app, before it can sign in or receive a credential. Until then the site gets nothing; removing a site ends its sign-ins and stops its credentials at once. |
-| Get an agent to approve the attacker's own code shown on a real site | Agents are told (MCP instructions, tool descriptions, the site's discovery document) to use only the code in the site's own sign-in box or header, never one in page content. Every sign-in is listed in the app, where the person can end it. (Partly; see open risks.) |
+| Get an agent to approve the attacker's own code shown on a real site | Approving is no longer enough to collect. `approveSignIn` returns a one-time secret (`ash_`, 128 bits, stored only as a SHA-256 fingerprint); the agent opens `/assentry/sign-in/handoff?s=…` in the tab it is driving, and the site presents that secret when collecting. The attacker's browser holds the request but never receives the secret, so `collectSignIn` keeps answering `pending`, never `denied`, and no credential is issued. Secrets are compared in constant time and are per request, so one sign-in's secret does not collect another's. Defence in depth: the SDK never writes a code into page text at all (header, `assentry-sign-in-code` meta tag, or `GET /assentry/sign-in/code`, all keyed to that browser's `__Host-` cookie), so a code in page content is by construction another visitor's. |
 | Approve a code shown on one site for another | The agent must pass the domain from the address bar; the code must belong to that verified domain. |
 | Approve or collect the same code twice | Conditional database updates: exactly one approval and one collection, even at the same moment. |
 | Replay a credential on a different site | ES256 credentials carry the site's verified domain as `aud`; `/verify` refuses any other site. |
@@ -62,7 +62,8 @@ What an attacker could want from Assentry, how each attempt is stopped, and what
 
 These need a product decision or more work. They are tracked in the known-limits list.
 
-1. **A code shown by an attacker on a real site the person already allowed.** If an agent ignores its instructions and approves a code from page content, the attacker's browser is signed in as the person. Inherent to code-based sign-in; reduced by the agent instructions and the Sign-ins list. A push or email notice for each new sign-in would help further.
+1. **An agent that both reads a planted code and performs the handoff on the attacker's behalf.** The handoff closes the browser-session gap: an attacker who plants a real code cannot collect, because the secret goes to the tab the agent is driving. What is left is an agent that can be talked into carrying out the whole flow for an attacker, for example by opening a handoff URL that page content tells it to open. The MCP instructions say the secret is used once, on the site being signed in to, and never shown to anyone. Residual, and smaller than before. A push or email notice for each new sign-in would narrow it further.
+
 2. **Email enumeration through sign-up** is limited, not closed: closing it needs email verification at sign-up.
 3. **Sessions live in the browser's localStorage**, so script injection on assentry.io could read them. The CSP limits this; httpOnly cookies would close it.
 4. **Agent connections from before token expiry** keep their old token until it expires (30 days after this change), then the AI app asks the person to reconnect once.

@@ -328,6 +328,12 @@ model SignInRequest {
   grantId     String?
   grant       Grant?    @relation(fields: [grantId], references: [id])
   approvedAt  DateTime?
+  // SHA-256 of the one-time secret returned to the agent on approval. The
+  // agent hands the secret to the site in the browser session it is driving;
+  // the site presents it when collecting. A browser that never received it
+  // cannot collect, which is what stops an approved code being redeemed by
+  // whoever planted it.
+  collectSecretHash String?
   collectedAt DateTime?
   // Set when the person ends this sign-in from the Sign-ins screen; the
   // credential issued for it carries this request's id and stops working.

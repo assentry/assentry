@@ -101,9 +101,14 @@ describe("what a site receives", () => {
     const site = await createSite(dev.token, undefined, [{ key: "employer" }]);
     const { user, agent } = await person(["employer"]);
     const { requestId, code } = await startCode(site.apiKey);
-    await approveSignIn(agent.id, code, site.domain);
+    const { collectSecret } = (await approveSignIn(agent.id, code, site.domain)) as { collectSecret: string };
     await allowPendingSite(site.domain);
-    const collected = (await api().post("/sign-in-requests/collect").set("x-assentry-api-key", site.apiKey).send({ requestId })).body;
+    const collected = (
+      await api()
+        .post("/sign-in-requests/collect")
+        .set("x-assentry-api-key", site.apiKey)
+        .send({ requestId, collectSecret })
+    ).body;
 
     expect((await suggestDetail(agent.id, "employer", "Acme")).ok).toBe(true);
     expect((await profile(site.apiKey, collected.credential, ["employer"])).profile).toEqual({});

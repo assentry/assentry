@@ -23,10 +23,14 @@ signInRouter.post("/", async (req: PartnerRequest, res) => {
   res.status(201).json({ requestId: request.id, code: request.code, expiresAt: request.expiresAt });
 });
 
-const collectSchema = z.object({ requestId: z.string().uuid() });
+const collectSchema = z.object({
+  requestId: z.string().uuid(),
+  // The secret the agent handed to the site in the browser being signed in.
+  collectSecret: z.string().max(64).optional(),
+});
 
 signInRouter.post("/collect", async (req: PartnerRequest, res) => {
   const parsed = collectSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: parsed.error.flatten() });
-  res.json(await collectSignIn(req.partner!.id, parsed.data.requestId));
+  res.json(await collectSignIn(req.partner!.id, parsed.data.requestId, parsed.data.collectSecret));
 });

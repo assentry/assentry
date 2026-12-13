@@ -31,6 +31,21 @@ function randomCode(): string {
   return PREFIX + out;
 }
 
+/**
+ * The one-time secret an approval returns. Shorter than a sign-in code
+ * because it is handed machine to machine and travels in a URL, but still
+ * 128 bits of the same alphabet.
+ */
+function randomSecret(): string {
+  let out = "";
+  while (out.length < 26) {
+    for (const byte of crypto.randomBytes(26)) {
+      if (byte < 248 && out.length < 26) out += ALPHABET[byte % ALPHABET.length];
+    }
+  }
+  return "ash_" + out;
+}
+
 /** Only this fingerprint is stored, so a database leak exposes no live codes. */
 function hashCode(code: string): string {
   return crypto.createHash("sha256").update(code).digest("hex");
@@ -40,6 +55,12 @@ function hashCode(code: string): string {
 export function normaliseCode(input: string): string {
   const body = input.toUpperCase().replace(/[^A-Z0-9]/g, "").replace(/^ASQ/, "");
   return PREFIX + body;
+}
+
+/** Constant-time compare of two hex digests of equal length. */
+function timingSafeEqualHex(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  return crypto.timingSafeEqual(Buffer.from(a, "hex"), Buffer.from(b, "hex"));
 }
 
 export class SiteNotVerifiedError extends Error {}
@@ -67,8 +88,16 @@ export async function startSignIn(partnerId: string) {
 }
 
 export type ApproveOutcome =
-  | { ok: true; siteName: string; siteDomain: string; sharedFields: string[]; missing: MissingDetail[]; awaitingPerson?: false }
-  | { ok: true; siteName: string; siteDomain: string; awaitingPerson: true }
+  | {
+      ok: true;
+      siteName: string;
+      siteDomain: string;
+      collectSecret: string;
+      sharedFields: string[];
+      missing: MissingDetail[];
+      awaitingPerson?: false;
+    }
+  | { ok: true; siteName: string; siteDomain: string; collectSecret: string; awaitingPerson: true }
   | { ok: false; error: "domain_mismatch"; codeDomain: string }
   | {
       ok: false;
@@ -123,10 +152,17 @@ export async function approveSignIn(
     grant = active[0];
   }
 
+  // Approving is not enough to collect. The agent gets this secret back and
+  // hands it to the site in the browser session it is driving; the site
+  // presents it when collecting. An attacker who plants a real code in page
+  // content can get it approved, but their browser never receives the
+  // secret, so it can never redeem the sign-in.
+  const collectSecret = randomSecret();
+
   // Conditional update so two agents racing for the same code can't both win.
   const claimed = await prisma.signInRequest.updateMany({
     where: { id: request.id, approvedAt: null },
-    data: { approvedAt: new Date(), grantId: grant.id },
+    data: { approvedAt: new Date(), grantId: grant.id, collectSecretHash: hashCode(collectSecret) },
   });
   if (claimed.count === 0) return { ok: false, error: "code_already_used" };
 
@@ -153,7 +189,7 @@ export async function approveSignIn(
     },
   });
   if (awaitingPerson) {
-    return { ok: true, awaitingPerson: true, siteName: request.partner.name, siteDomain: request.partner.domain };
+    return { ok: true, awaitingPerson: true, collectSecret, siteName: request.partner.name, siteDomain: request.partner.domain };
   }
 
   // Tell the agent what the site will get and what's missing; anything
@@ -161,17 +197,26 @@ export async function approveSignIn(
   const missing = await requestMissingDetails(request.partner, grant);
   const declared = await prisma.partnerField.findMany({ where: { partnerId: request.partnerId }, select: { key: true } });
   const sharedFields = declared.map((f) => f.key).filter((k) => !missing.some((m) => m.key === k));
-  return { ok: true, siteName: request.partner.name, siteDomain: request.partner.domain, sharedFields, missing };
+  return { ok: true, siteName: request.partner.name, siteDomain: request.partner.domain, collectSecret, sharedFields, missing };
 }
 
 export type CollectOutcome =
-  | { status: "pending"; expiresAt: Date; waitingFor?: "person" }
+  | { status: "pending"; expiresAt: Date; waitingFor?: "person" | "handoff" }
   | { status: "expired" | "not_found" | "already_collected" }
   | { status: "denied"; reason: "grant_revoked" | "grant_expired" | "agent_revoked" | "person_declined" }
   | { status: "approved"; credential: string; userId: string; agentId: string; expiresAt: Date };
 
-/** The site collects an approved request, once, with its own API key. */
-export async function collectSignIn(partnerId: string, requestId: string): Promise<CollectOutcome> {
+/**
+ * The site collects an approved request, once, with its own API key *and*
+ * the secret the agent handed it in the browser session being signed in.
+ * Without a matching secret the request stays pending, so a browser that
+ * only planted a code waits forever and learns nothing.
+ */
+export async function collectSignIn(
+  partnerId: string,
+  requestId: string,
+  collectSecret?: string
+): Promise<CollectOutcome> {
   const request = await prisma.signInRequest.findFirst({
     where: { id: requestId, partnerId },
     include: { grant: { include: { agent: true } }, partner: true },
@@ -182,6 +227,15 @@ export async function collectSignIn(partnerId: string, requestId: string): Promi
     return request.expiresAt.getTime() < Date.now()
       ? { status: "expired" }
       : { status: "pending", expiresAt: request.expiresAt };
+  }
+  // Approved, but this browser has not shown the secret the agent was given.
+  // Treated as still pending, never as denied: a planted-code browser is told
+  // nothing it could learn from.
+  const expectedSecret = request.collectSecretHash;
+  if (!expectedSecret || !collectSecret || !timingSafeEqualHex(hashCode(collectSecret), expectedSecret)) {
+    return request.expiresAt.getTime() + COLLECT_GRACE_MS < Date.now()
+      ? { status: "expired" }
+      : { status: "pending", expiresAt: request.expiresAt, waitingFor: "handoff" };
   }
 
   const grant = request.grant;

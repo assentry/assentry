@@ -72,8 +72,13 @@ export async function startCode(apiKey: string) {
   return res.body as { requestId: string; code: string; expiresAt: string };
 }
 
-export async function collect(apiKey: string, requestId: string) {
-  return (await api().post("/sign-in-requests/collect").set("x-assentry-api-key", apiKey).send({ requestId })).body;
+/**
+ * The site collecting. `collectSecret` is what the agent handed to the
+ * browser being signed in; without it an approved request stays pending,
+ * which is what stops a browser that only planted a code from collecting.
+ */
+export async function collect(apiKey: string, requestId: string, collectSecret?: string) {
+  return (await api().post("/sign-in-requests/collect").set("x-assentry-api-key", apiKey).send({ requestId, collectSecret })).body;
 }
 
 /** The whole browser sign-in: the site shows a code, the agent approves it, the site collects. */
@@ -82,7 +87,7 @@ export async function signIn(site: { apiKey: string; domain: string }, agentId: 
   const approved = await approveSignIn(agentId, code, site.domain, grantId);
   if (!approved.ok) throw new Error(`approve failed: ${JSON.stringify(approved)}`);
   if (approved.awaitingPerson) await allowPendingSite(site.domain);
-  const collected = await collect(site.apiKey, requestId);
+  const collected = await collect(site.apiKey, requestId, approved.collectSecret);
   if (collected.status !== "approved") throw new Error(`collect failed: ${JSON.stringify(collected)}`);
   return collected as { status: "approved"; credential: string; userId: string; agentId: string };
 }
