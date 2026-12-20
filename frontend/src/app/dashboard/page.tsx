@@ -80,6 +80,25 @@ export default function DashboardPage() {
     return () => clearInterval(timer);
   }, [user, refreshNotices]);
 
+  // Connecting an agent finishes on the AI's own site, in another tab. Check
+  // again as soon as the person comes back here, and every few seconds while
+  // they're on Agents, so a new connection shows up without a reload.
+  useEffect(() => {
+    if (!user) return;
+    const refresh = () => {
+      if (!document.hidden) refreshAgents().catch(() => {});
+    };
+    window.addEventListener("focus", refresh);
+    document.addEventListener("visibilitychange", refresh);
+    const timer = tab === "agents" ? setInterval(refresh, 4000) : undefined;
+    return () => {
+      window.removeEventListener("focus", refresh);
+      document.removeEventListener("visibilitychange", refresh);
+      if (timer) clearInterval(timer);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user, tab]);
+
   function signOut() {
     clearToken();
     router.replace("/login");
