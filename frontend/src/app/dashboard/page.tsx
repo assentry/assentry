@@ -4,7 +4,6 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import { AgentsPanel } from "../../components/AgentsPanel";
 import { AuditPanel } from "../../components/AuditPanel";
-import { GrantsPanel } from "../../components/GrantsPanel";
 import { OverviewPanel } from "../../components/OverviewPanel";
 import { ProfilePanel } from "../../components/ProfilePanel";
 import { Sidebar, type Tab } from "../../components/Sidebar";
@@ -101,7 +100,6 @@ export default function DashboardPage() {
     overview: "Overview",
     profile: "Profile",
     agents: "Agents",
-    grants: "Authorisations",
     signins: "Sign-ins",
     audit: "Activity",
   };
@@ -129,8 +127,7 @@ export default function DashboardPage() {
             <div key={tab} className="animate-fade-in">
               {tab === "overview" && <OverviewPanel user={user} agents={agents} grants={grants} logs={logs} />}
               {tab === "profile" && <ProfilePanel accountEmail={user.email} onNoticesChanged={refreshNotices} />}
-              {tab === "agents" && <AgentsPanel agents={agents} onChange={refreshAll} />}
-              {tab === "grants" && <GrantsPanel agents={agents} grants={grants} onChange={refreshAll} />}
+              {tab === "agents" && <AgentsPanel agents={agents} grants={grants} onChange={refreshAll} />}
               {tab === "signins" && <SignInsPanel onSitesChanged={refreshNotices} />}
               {tab === "audit" && <AuditPanel logs={logs} />}
             </div>

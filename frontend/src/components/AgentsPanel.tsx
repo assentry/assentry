@@ -1,9 +1,10 @@
 "use client";
 
-import { Bot, Check, Copy, ExternalLink } from "lucide-react";
+import { Bot, Check, ChevronRight, Copy, ExternalLink } from "lucide-react";
 import { useMemo, useState } from "react";
 import { api, API_BASE_URL } from "../lib/api";
-import type { Agent, Platform } from "../lib/types";
+import type { Agent, Grant, Platform } from "../lib/types";
+import { AgentDetail } from "./AgentDetail";
 import { Badge, Button, Card, EmptyState } from "./ui";
 
 const PLATFORM_LABELS: Record<Platform, string> = {
@@ -57,8 +58,9 @@ const CONNECT_PROVIDERS: Record<
   },
 };
 
-export function AgentsPanel({ agents, onChange }: { agents: Agent[]; onChange: () => void }) {
+export function AgentsPanel({ agents, grants, onChange }: { agents: Agent[]; grants: Grant[]; onChange: () => void }) {
   const [copied, setCopied] = useState(false);
+  const [openId, setOpenId] = useState<string | null>(null);
   // Each AI can be connected once ("Other" covers many AIs, so it's never taken).
   const connected = useMemo(
     () => new Set(agents.filter((a) => !a.revokedAt && a.platform !== "other").map((a) => a.platform as string)),
@@ -80,6 +82,14 @@ export function AgentsPanel({ agents, onChange }: { agents: Agent[]; onChange: (
     await api.post(`/agents/${id}/revoke`);
     onChange();
   }
+
+  function permissionCount(agentId: string): string {
+    const n = grants.filter((g) => g.agentId === agentId && !g.revokedAt && new Date(g.expiresAt) > new Date()).length;
+    return n === 0 ? "no permissions" : n === 1 ? "1 permission" : `${n} permissions`;
+  }
+
+  const open = agents.find((a) => a.id === openId);
+  if (open) return <AgentDetail agent={open} grants={grants} onBack={() => setOpenId(null)} onChange={onChange} />;
 
   return (
     <div className="space-y-6">
@@ -155,27 +165,36 @@ export function AgentsPanel({ agents, onChange }: { agents: Agent[]; onChange: (
       </Card>
 
       <Card>
-        <h2 className="mb-4 text-sm font-semibold text-white">Connected agents</h2>
+        <h2 className="mb-1 text-sm font-semibold text-white">Your agents</h2>
+        <p className="mb-3 text-sm text-slate-400">Open an agent to grant it permissions, see what it holds, or revoke it.</p>
         {agents.length === 0 ? (
           <EmptyState>No agents connected yet.</EmptyState>
         ) : (
-          <ul className="divide-y divide-white/10">
+          <ul className="-mx-2 divide-y divide-white/10">
             {agents.map((agent) => (
-              <li key={agent.id} className="flex items-center justify-between gap-3 py-3">
-                <div className="flex min-w-0 items-center gap-3">
+              <li key={agent.id} className="flex items-center justify-between gap-3">
+                <button
+                  type="button"
+                  onClick={() => setOpenId(agent.id)}
+                  className="flex min-h-[3.5rem] min-w-0 flex-1 items-center gap-3 rounded-lg px-2 py-3 text-left hover:bg-white/5"
+                >
                   <div
-                    className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg ${PLATFORM_COLORS[agent.platform]}`}
+                    className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg ${PLATFORM_COLORS[agent.platform]} ${agent.revokedAt ? "opacity-50" : ""}`}
                   >
                     <Bot className="h-4 w-4" strokeWidth={2} />
                   </div>
-                  <div className="min-w-0">
-                    <p className="truncate text-sm font-medium text-slate-100">
+                  <div className="min-w-0 flex-1">
+                    <p className={`truncate text-sm font-medium ${agent.revokedAt ? "text-slate-400" : "text-slate-100"}`}>
                       {agent.label || PLATFORM_LABELS[agent.platform]}
                     </p>
-                    <p className="text-xs text-slate-500">{PLATFORM_LABELS[agent.platform]}</p>
+                    <p className="text-xs text-slate-500">
+                      {PLATFORM_LABELS[agent.platform]}
+                      {agent.revokedAt ? " · revoked" : ` · ${permissionCount(agent.id)}`}
+                    </p>
                   </div>
-                </div>
-                <div className="flex shrink-0 items-center gap-3">
+                  <ChevronRight className="h-4 w-4 shrink-0 text-slate-500" />
+                </button>
+                <div className="hidden shrink-0 items-center gap-3 pr-2 sm:flex">
                   <Badge tone={agent.revokedAt ? "neutral" : "success"}>
                     {agent.revokedAt ? "Revoked" : "Active"}
                   </Badge>

@@ -58,7 +58,7 @@ export function buildMcpServerForAgent(agentId: string): McpServer {
           content: [
             {
               type: "text" as const,
-              text: "No active authorisations. Ask the person to authorise this agent for something in the Assentry personal app first.",
+              text: "No active authorisations. Ask the person to open this agent under Agents in the Assentry app and grant it permission first.",
             },
           ],
         };
