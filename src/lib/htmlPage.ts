@@ -32,7 +32,9 @@ export function page(title: string, body: string): string {
     border-radius: 50%; background: rgb(255 255 255 / 0.12); filter: blur(64px); pointer-events: none;
   }
   main { position: relative; z-index: 1; width: 100%; max-width: 24rem; }
-  .brand { text-align: center; font-size: 1.5rem; font-weight: 700; letter-spacing: -0.02em; color: #fff; margin-bottom: 24px; }
+  .brand { text-align: center; margin-bottom: 24px; font-family: "Helvetica Neue", Helvetica, Arial, sans-serif; }
+  .brand .name { display: block; font-size: 1.75rem; font-weight: 700; line-height: 1; letter-spacing: -0.01em; color: #fff; }
+  .brand .tagline { display: block; margin-top: 8px; font-size: 0.8125rem; color: #94a3b8; }
   .card {
     background: rgb(255 255 255 / 0.04); border: 1px solid rgb(255 255 255 / 0.08); border-radius: 16px; padding: 28px;
     backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px); box-shadow: 0 25px 50px -12px rgb(0 0 0 / 0.4);
@@ -74,7 +76,7 @@ export function page(title: string, body: string): string {
   @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
 </style></head>
 <body><main>
-  <div class="brand">Assentry</div>
+  <div class="brand"><span class="name">Assentry</span><span class="tagline">open source delegated sign-in for AI agents</span></div>
   <div class="card"><h1>${escapeHtml(title)}</h1>${body}</div>
 </main></body></html>`;
 }
