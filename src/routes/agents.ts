@@ -21,7 +21,8 @@ const agentListFields = {
 // here for a human to copy.
 agentsRouter.get("/", async (req: AuthedRequest, res) => {
   const agents = await prisma.agent.findMany({
-    where: { userId: req.userId! },
+    // Only connections that were completed: one abandoned halfway never held a token.
+    where: { userId: req.userId!, secretHash: { not: null } },
     select: agentListFields,
     orderBy: { createdAt: "desc" },
   });

@@ -187,6 +187,17 @@ describe("connecting an AI (OAuth 2.1 + PKCE)", () => {
     expect((await exchange(clientId, reconnect.code, verifier)).status).toBe(200);
   });
 
+  it("lists only connections that were completed", async () => {
+    const user = await signUpUser();
+    const clientId = await register();
+    const { verifier, challenge } = pkce();
+    const abandoned = await connect(clientId, user, challenge); // approved, but never finished
+    const list = () => api().get("/agents").set("Authorization", `Bearer ${user.token}`);
+    expect((await list()).body.agents).toEqual([]);
+    expect((await exchange(clientId, abandoned.code, verifier)).status).toBe(200);
+    expect((await list()).body.agents.map((a: { platform: string }) => a.platform)).toEqual(["claude"]);
+  });
+
   it("refuses the second of two connects of the same AI started together", async () => {
     const user = await signUpUser();
     const clientId = await register();
