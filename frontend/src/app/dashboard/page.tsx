@@ -3,11 +3,10 @@
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import { AgentsPanel } from "../../components/AgentsPanel";
-import { AuditPanel } from "../../components/AuditPanel";
+import { ActivityPanel } from "../../components/ActivityPanel";
 import { OverviewPanel } from "../../components/OverviewPanel";
 import { ProfilePanel } from "../../components/ProfilePanel";
 import { Sidebar, type Tab } from "../../components/Sidebar";
-import { SignInsPanel } from "../../components/SignInsPanel";
 import { api, clearToken, getToken } from "../../lib/api";
 import type { Agent, AuditLog, Grant, User } from "../../lib/types";
 
@@ -128,10 +127,7 @@ export default function DashboardPage() {
               {tab === "profile" && <ProfilePanel accountEmail={user.email} onNoticesChanged={refreshNotices} />}
               {tab === "agents" && <AgentsPanel agents={agents} grants={grants} onChange={refreshAll} />}
               {tab === "audit" && (
-                <div className="space-y-6">
-                  <SignInsPanel onSitesChanged={refreshNotices} />
-                  <AuditPanel logs={logs} />
-                </div>
+                <ActivityPanel logs={logs} pendingSites={siteNotices} onSitesChanged={refreshNotices} />
               )}
             </div>
           )}
