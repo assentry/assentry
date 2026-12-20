@@ -765,7 +765,7 @@ Link: </.well-known/assentry.json>; rel="assentry-agent-discovery"
                 [<C key="4">agent_revoked</C>, "The person disconnected this agent entirely.", "Deny."],
                 [<C key="5">expired</C>, "The grant's time window has ended.", "Deny. The person can issue a new grant."],
                 [<C key="6">wrong_site</C>, "The credential was issued for a different site, or your app's domain isn't verified.", "Deny. The agent needs a credential for your site."],
-                [<C key="7">sign_in_ended</C>, "The person ended this sign-in from their Sign-ins screen.", "Deny. The agent can sign in again if its permission still holds."],
+                [<C key="7">sign_in_ended</C>, "The person ended this sign-in from their Activity screen.", "Deny. The agent can sign in again if its permission still holds."],
                 [<C key="9">site_not_allowed</C>, "The person removed your site from their allowed sites.", "Deny. If an agent signs in again, the person is asked again."],
                 [<C key="8">assentry_unavailable</C>, "Assentry couldn't be reached, or rejected your API key (SDK only).", "Deny for now and check your API key."],
               ]}

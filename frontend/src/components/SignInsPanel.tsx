@@ -88,10 +88,10 @@ export function SignInsPanel({ onSitesChanged }: { onSitesChanged?: () => void }
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-2xl font-semibold text-white">Sign-ins</h1>
+        <h1 className="text-2xl font-semibold text-white">Activity</h1>
         <p className="mt-1 text-sm text-slate-400">
-          Every time one of your agents signed in to a website for you. If you don&apos;t recognise one, end it: the
-          site signs the agent out on its next page.
+          Every time one of your agents signed in to a website for you, and everything else it did. If you don&apos;t
+          recognise a sign-in, end it: the site signs the agent out on its next page.
         </p>
       </div>
       {sites && sites.pending.length > 0 && (
@@ -132,6 +132,7 @@ export function SignInsPanel({ onSitesChanged }: { onSitesChanged?: () => void }
       )}
 
       <Card>
+        <h2 className="mb-4 text-base font-semibold text-white">Sign-ins</h2>
         {error ? (
           <p className="text-sm text-rose-300">{error}</p>
         ) : signIns === null ? (

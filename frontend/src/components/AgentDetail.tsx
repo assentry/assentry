@@ -259,7 +259,7 @@ function GrantForm({ agent, grants, onGranted }: { agent: Agent; grants: Grant[]
       {done && (
         <p className="mt-4 rounded-lg border border-white/20 bg-white/5 p-4 text-sm text-neutral-200">
           Granted. Your agent can now sign in to participating sites for you. Each site only gets the details it asks for
-          and you allowed here, and you can see and end every sign-in under Sign-ins.
+          and you allowed here, and you can see and end every sign-in under Activity.
         </p>
       )}
     </Card>

@@ -1,16 +1,15 @@
 "use client";
 
-import { Activity, Bot, LayoutGrid, LogIn, LogOut, Menu, UserRound, X } from "lucide-react";
+import { Activity, Bot, LayoutGrid, LogOut, Menu, UserRound, X } from "lucide-react";
 import { useState } from "react";
 import { Logo } from "./Logo";
 
-export type Tab = "overview" | "profile" | "agents" | "signins" | "audit";
+export type Tab = "overview" | "profile" | "agents" | "audit";
 
 const NAV: { id: Tab; label: string; icon: typeof LayoutGrid }[] = [
   { id: "overview", label: "Overview", icon: LayoutGrid },
   { id: "profile", label: "Profile", icon: UserRound },
   { id: "agents", label: "Agents", icon: Bot },
-  { id: "signins", label: "Sign-ins", icon: LogIn },
   { id: "audit", label: "Activity", icon: Activity },
 ];
 

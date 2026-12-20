@@ -136,7 +136,7 @@ meRouter.get("/notices", async (req: AuthedRequest, res) => {
     prisma.profileValue.count({ where: { userId: req.userId!, status: "suggested" } }),
     prisma.siteApproval.count({ where: { userId: req.userId!, allowedAt: null, declinedAt: null } }),
   ]);
-  // `count` is for the Profile badge; `sites` for the Sign-ins badge.
+  // `count` is for the Profile badge; `sites` for the Activity badge.
   res.json({ requests, suggestions, count: requests.length + suggestions, sites });
 });
 

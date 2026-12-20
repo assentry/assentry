@@ -100,7 +100,6 @@ export default function DashboardPage() {
     overview: "Overview",
     profile: "Profile",
     agents: "Agents",
-    signins: "Sign-ins",
     audit: "Activity",
   };
 
@@ -112,7 +111,7 @@ export default function DashboardPage() {
         email={user.email}
         onSignOut={signOut}
         onSignOutEverywhere={signOutEverywhere}
-        badges={{ profile: notices, signins: siteNotices }}
+        badges={{ profile: notices, audit: siteNotices }}
       />
 
       <div className="flex-1 overflow-y-auto">
@@ -128,8 +127,12 @@ export default function DashboardPage() {
               {tab === "overview" && <OverviewPanel user={user} agents={agents} grants={grants} logs={logs} />}
               {tab === "profile" && <ProfilePanel accountEmail={user.email} onNoticesChanged={refreshNotices} />}
               {tab === "agents" && <AgentsPanel agents={agents} grants={grants} onChange={refreshAll} />}
-              {tab === "signins" && <SignInsPanel onSitesChanged={refreshNotices} />}
-              {tab === "audit" && <AuditPanel logs={logs} />}
+              {tab === "audit" && (
+                <div className="space-y-6">
+                  <SignInsPanel onSitesChanged={refreshNotices} />
+                  <AuditPanel logs={logs} />
+                </div>
+              )}
             </div>
           )}
         </main>

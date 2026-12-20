@@ -88,7 +88,7 @@ export function buildMcpServerForAgent(agentId: string): McpServer {
             ? `${siteDomain} isn't a participating site with a verified domain, so there's no credential for it.`
             : outcome.error === "awaiting_person"
               ? `This is the first time for "${outcome.siteName}" (${outcome.site}): the person needs to allow this site ` +
-                "in the Assentry app (Sign-ins) first. Tell them, then call get_credential again."
+                "in the Assentry app (Activity) first. Tell them, then call get_credential again."
               : outcome.error.replace(/_/g, " ");
         return { isError: true, content: [{ type: "text" as const, text }] };
       }
@@ -166,7 +166,7 @@ export function buildMcpServerForAgent(agentId: string): McpServer {
               type: "text" as const,
               text:
                 `Waiting for the person: this is the first sign-in to "${outcome.siteName}" (${outcome.siteDomain}), ` +
-                "so they need to allow this site in the Assentry app (Sign-ins). Tell them. Meanwhile, in the same " +
+                "so they need to allow this site in the Assentry app (Activity). Tell them. Meanwhile, in the same " +
                 "browser tab, open " +
                 `${handoffUrl(outcome.siteDomain, outcome.collectSecret)} ` +
                 "and go back to the page you were on; the sign-in cannot complete without it. Once they allow the " +
