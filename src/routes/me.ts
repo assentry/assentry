@@ -283,8 +283,8 @@ meRouter.post("/files/:id/complete", async (req: AuthedRequest, res) => {
   const previous = await prisma.profileValue.findUnique({ where: { userId_key: { userId: req.userId!, key: file.fieldKey } } });
   await removeValue(req.userId!, file.fieldKey);
   const value: FileValue = { fileId: file.id, filename: file.filename, contentType: file.contentType, size: file.size, sha256 };
-  // A replacement keeps the detail's approval: a not-approved file stays not approved.
-  const status = previous?.status === "held" ? "held" : "confirmed";
+  // A new file starts not approved; a replacement keeps the detail's approval.
+  const status = previous?.status === "confirmed" ? "confirmed" : "held";
   await prisma.profileValue.create({ data: { userId: req.userId!, key: file.fieldKey, value: value as object, status } });
   if (status === "confirmed" && previous?.status !== "confirmed") await resolveRequests(req.userId!, file.fieldKey);
   res.json({ value });

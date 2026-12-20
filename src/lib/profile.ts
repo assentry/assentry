@@ -92,8 +92,8 @@ export async function setValue(
   const existing = await prisma.profileValue.findUnique({ where: { userId_key: { userId, key } } });
   const wasMissing = existing?.status !== "confirmed";
   // The person's own values are "confirmed" (approved: sites may receive it)
-  // or "held" (not approved: kept, never shared). Editing keeps the current
-  // approval unless they set it.
+  // or "held" (not approved: kept, never shared). New values start not
+  // approved; editing keeps the current approval unless they set it.
   let status: string;
   if (opts.source === "agent") {
     if (existing && existing.status !== "suggested") {
@@ -102,7 +102,7 @@ export async function setValue(
     const user = await prisma.user.findUnique({ where: { id: userId }, select: { agentAutoFill: true } });
     status = user?.agentAutoFill ? "confirmed" : "suggested";
   } else {
-    const approved = opts.approved ?? existing?.status !== "held";
+    const approved = opts.approved ?? (existing ? existing.status !== "held" : false);
     status = approved ? "confirmed" : "held";
   }
 

@@ -12,7 +12,7 @@ import {
   type FieldType,
   type FileValue,
 } from "../lib/profileFields";
-import { Badge, Button, Card, Input, Label, Select, TypeChip } from "./ui";
+import { Badge, Button, Card, Input, Label, Select } from "./ui";
 
 interface Entry {
   value: unknown;
@@ -202,7 +202,7 @@ function RequestRow({ request, onChanged }: { request: RequestNotice; onChanged:
             ? "You've filled this in, but your permission doesn't include it. Share it with this site?"
             : request.action === "approve"
               ? "You've filled this in but marked it Not approved, so no site gets it. Approve it to share it with sites that ask?"
-              : "Fill it in below; doing so shares it with this site."}
+              : "Fill it in below and set it to Approved to share it with this site."}
         </span>
       </span>
       <span className="flex gap-2">
@@ -361,7 +361,7 @@ function DataTable({
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
-  const cols = removableColumn ? 7 : 6;
+  const cols = removableColumn ? 4 : 3;
 
   const edit = (key: string, patch: RowEdit) => {
     setNote(null);
@@ -373,7 +373,8 @@ function DataTable({
     const entry = values[key];
     const e = edits[key] ?? {};
     const value = e.valueEdited ? e.value : entry?.value;
-    const savedApproved = entry ? entry.status === "confirmed" : true;
+    // New data starts Not approved: nothing is shared until the person approves it.
+    const savedApproved = entry ? entry.status === "confirmed" : false;
     const approved = e.approved ?? savedApproved;
     return { entry, value, approved, savedApproved };
   }
@@ -422,14 +423,11 @@ function DataTable({
   return (
     <div>
       <div className="overflow-x-auto rounded-xl border border-white/10">
-        <table className="w-full min-w-[56rem] text-left text-sm">
+        <table className="w-full min-w-[36rem] text-left text-sm">
           <thead className="bg-white/5 text-xs uppercase tracking-wider text-slate-400">
             <tr>
               <th className="px-3 py-2.5 font-medium">Data</th>
-              <th className="px-3 py-2.5 font-medium">Key</th>
-              <th className="px-3 py-2.5 font-medium">Data type</th>
-              <th className="px-3 py-2.5 font-medium">Format</th>
-              <th className="w-[18rem] px-3 py-2.5 font-medium">Your data</th>
+              <th className="w-[50%] px-3 py-2.5 font-medium">Your data</th>
               <th className="px-3 py-2.5 text-right font-medium">Sharing</th>
               {removableColumn && (
                 <th className="w-12 px-3 py-2.5">
@@ -481,11 +479,6 @@ function DataTable({
                       </span>
                     )}
                   </td>
-                  <td className="px-3 py-2.5 font-mono text-xs text-slate-400">{row.displayKey}</td>
-                  <td className="px-3 py-2.5">
-                    <TypeChip type={field.type} />
-                  </td>
-                  <td className="px-3 py-2.5 text-xs text-slate-400">{field.format}</td>
                   <td className="px-3 py-2">
                     {field.type === "file" ? (
                       <FileCell field={field} value={entry?.value as FileValue | undefined} onChanged={onChanged} />

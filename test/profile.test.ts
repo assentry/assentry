@@ -177,3 +177,15 @@ describe("the Approved / Not approved switch", () => {
     expect(row.status).toBe("held");
   });
 });
+
+describe("new data starts not approved", () => {
+  it("is kept but not shared until the person approves it", async () => {
+    const dev = await signUpDeveloper();
+    const site = await createSite(dev.token, undefined, [{ key: "name" }]);
+    const { user, agent } = await person(["name"]);
+    await api().put("/me/profile/values/name").set("Authorization", `Bearer ${user.token}`).send({ value: "Ada" });
+    expect((await prisma.profileValue.findFirstOrThrow({ where: { userId: user.id, key: "name" } })).status).toBe("held");
+    const { credential } = await signIn(site, agent.id);
+    expect((await profile(site.apiKey, credential, ["name"])).profile).toEqual({});
+  });
+});
