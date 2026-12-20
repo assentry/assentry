@@ -12,9 +12,9 @@ export function escapeHtml(value: string): string {
 
 export function page(title: string, body: string): string {
   return `<!doctype html>
-<html><head><meta charset="utf-8"><title>${escapeHtml(title)}</title>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${escapeHtml(title)}</title>
 <style>
-  body { font-family: -apple-system, system-ui, sans-serif; max-width: 420px; margin: 80px auto; padding: 0 16px; color: #1a1a1a; }
+  body { font-family: -apple-system, system-ui, sans-serif; max-width: 420px; margin: clamp(24px, 8vh, 80px) auto; padding: 0 16px; color: #1a1a1a; }
   .brand { display: flex; align-items: center; gap: 8px; margin-bottom: 24px; }
   .brand .mark { width: 28px; height: 28px; border-radius: 6px; background: #4f46e5; color: #fff; display: flex; align-items: center; justify-content: center; font-weight: 700; }
   .brand .name { font-size: 1.1rem; font-weight: 600; }

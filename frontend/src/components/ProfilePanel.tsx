@@ -359,7 +359,10 @@ function DataTable({
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
-  const cols = removableColumn ? 4 : 3;
+  // Column widths shared by the header and every row, from small screens up.
+  const grid = removableColumn
+    ? "sm:grid-cols-[minmax(8rem,1fr)_minmax(0,2fr)_auto_4rem]"
+    : "sm:grid-cols-[minmax(8rem,1fr)_minmax(0,2fr)_auto]";
 
   const edit = (key: string, patch: RowEdit) => {
     setNote(null);
@@ -420,115 +423,105 @@ function DataTable({
 
   return (
     <div>
-      <div className="overflow-x-auto rounded-xl border border-white/10">
-        <table className="w-full min-w-[36rem] text-left text-sm">
-          <thead className="bg-white/5 text-xs uppercase tracking-wider text-slate-400">
-            <tr>
-              <th className="px-3 py-2.5 font-medium">Data</th>
-              <th className="w-[50%] px-3 py-2.5 font-medium">Your data</th>
-              <th className="px-3 py-2.5 text-right font-medium">Sharing</th>
-              {removableColumn && (
-                <th className="w-12 px-3 py-2.5">
-                  <span className="sr-only">Remove</span>
-                </th>
-              )}
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-white/5">
-            {rows.length === 0 && (
-              <tr>
-                <td colSpan={cols} className="px-3 py-4 text-center text-xs text-slate-500">
-                  None yet.
-                </td>
-              </tr>
-            )}
-            {rows.map((row) => {
-              const { field } = row;
-              const { entry, value, approved } = current(row);
-              const declared = !isEmpty(value) || (field.type === "file" && !!entry);
-              const suggested = entry?.status === "suggested";
-              const id = `field-${field.key.replace(/[^a-z0-9]/gi, "-")}`;
-              const isEmail = field.key === "email";
-              return (
-                <tr key={field.key} className={`align-top ${declared ? "bg-white/[0.03]" : ""}`}>
-                  <td className="px-3 py-2.5">
-                    <label htmlFor={id} className={declared ? "text-white" : "text-slate-300"}>
-                      {field.label}
-                    </label>
-                    {row.site && (
-                      <span className="mt-0.5 block text-xs text-slate-500">
-                        {row.site.name}
-                        {row.required ? " · required" : ""}
-                      </span>
-                    )}
-                    {suggested && (
-                      <span className="mt-0.5 flex items-center gap-1 text-xs text-neutral-200">
-                        <Bot className="h-3 w-3" /> Suggested by your agent
-                      </span>
-                    )}
-                    {entry?.source === "agent" && !suggested && (
-                      <span className="mt-0.5 block text-xs text-slate-500">from your agent</span>
-                    )}
-                    {isEmail && entry && emailVerification && (
-                      <span className="mt-1 block">
-                        <Badge tone={emailVerification.verified ? "success" : "warning"}>
-                          {emailVerification.verified ? "Verified" : "Not verified"}
-                        </Badge>
-                      </span>
-                    )}
-                  </td>
-                  <td className="px-3 py-2">
-                    {field.type === "file" ? (
-                      <FileCell field={field} value={entry?.value as FileValue | undefined} onChanged={onChanged} />
-                    ) : (
-                      <div className="flex items-start gap-2">
-                        <div className="min-w-0 flex-1">
-                          <ValueInput
-                            id={id}
-                            field={field}
-                            value={value}
-                            onChange={(v) => edit(field.key, { value: v, valueEdited: true })}
-                          />
-                        </div>
-                        {declared && (
-                          <button
-                            type="button"
-                            onClick={() => edit(field.key, { value: undefined, valueEdited: true })}
-                            aria-label={`Delete ${field.label}`}
-                            title="Delete"
-                            className="mt-2 shrink-0 text-slate-500 hover:text-rose-300"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
-                        )}
+      {/* A table on wider screens; on phones each row stacks into a card. */}
+      <div className="overflow-hidden rounded-xl border border-white/10 text-sm">
+        <div
+          className={`hidden gap-4 bg-white/5 px-3 py-2.5 text-xs font-medium uppercase tracking-wider text-slate-400 sm:grid ${grid}`}
+        >
+          <span>Data</span>
+          <span>Your data</span>
+          <span className="text-right">Sharing</span>
+          {removableColumn && <span className="sr-only">Remove</span>}
+        </div>
+        <div className="divide-y divide-white/5">
+          {rows.length === 0 && <p className="px-3 py-4 text-center text-xs text-slate-500">None yet.</p>}
+          {rows.map((row) => {
+            const { field } = row;
+            const { entry, value, approved } = current(row);
+            const declared = !isEmpty(value) || (field.type === "file" && !!entry);
+            const suggested = entry?.status === "suggested";
+            const id = `field-${field.key.replace(/[^a-z0-9]/gi, "-")}`;
+            const isEmail = field.key === "email";
+            return (
+              <div key={field.key} className={`grid gap-2 px-3 py-3 sm:items-start sm:gap-4 ${grid} ${declared ? "bg-white/[0.03]" : ""}`}>
+                <div className="sm:pt-2">
+                  <label htmlFor={id} className={`font-medium sm:font-normal ${declared ? "text-white" : "text-slate-300"}`}>
+                    {field.label}
+                  </label>
+                  {row.site && (
+                    <span className="mt-0.5 block text-xs text-slate-500">
+                      {row.site.name}
+                      {row.required ? " · required" : ""}
+                    </span>
+                  )}
+                  {suggested && (
+                    <span className="mt-0.5 flex items-center gap-1 text-xs text-neutral-200">
+                      <Bot className="h-3 w-3" /> Suggested by your agent
+                    </span>
+                  )}
+                  {entry?.source === "agent" && !suggested && (
+                    <span className="mt-0.5 block text-xs text-slate-500">from your agent</span>
+                  )}
+                  {isEmail && entry && emailVerification && (
+                    <span className="mt-1 block">
+                      <Badge tone={emailVerification.verified ? "success" : "warning"}>
+                        {emailVerification.verified ? "Verified" : "Not verified"}
+                      </Badge>
+                    </span>
+                  )}
+                </div>
+                <div className="min-w-0">
+                  {field.type === "file" ? (
+                    <FileCell field={field} value={entry?.value as FileValue | undefined} onChanged={onChanged} />
+                  ) : (
+                    <div className="flex items-start gap-1">
+                      <div className="min-w-0 flex-1">
+                        <ValueInput
+                          id={id}
+                          field={field}
+                          value={value}
+                          onChange={(v) => edit(field.key, { value: v, valueEdited: true })}
+                        />
                       </div>
-                    )}
-                    {errors[field.key] && <p className="mt-1 text-xs text-rose-300">{errors[field.key]}</p>}
-                  </td>
-                  <td className="px-3 py-2.5 text-right">
-                    <ApprovalToggle value={approved} onChange={(v) => edit(field.key, { approved: v })} />
-                  </td>
-                  {removableColumn && (
-                    <td className="px-3 py-2.5 text-right">
-                      {row.removable && (
+                      {declared && (
                         <button
                           type="button"
-                          className="mt-1 text-xs text-slate-500 hover:text-rose-300"
-                          onClick={async () => {
-                            await api.del(`/me/fields/${enc(field.key)}`);
-                            await onChanged();
-                          }}
+                          onClick={() => edit(field.key, { value: undefined, valueEdited: true })}
+                          aria-label={`Delete ${field.label}`}
+                          title="Delete"
+                          className="shrink-0 rounded-md p-2.5 text-slate-500 hover:bg-white/5 hover:text-rose-300"
                         >
-                          Remove
+                          <Trash2 className="h-4 w-4" />
                         </button>
                       )}
-                    </td>
+                    </div>
                   )}
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
+                  {errors[field.key] && <p className="mt-1 text-xs text-rose-300">{errors[field.key]}</p>}
+                </div>
+                <div className="flex items-center justify-between gap-3 sm:justify-end sm:pt-1">
+                  <span className="text-xs text-slate-500 sm:hidden">Sharing</span>
+                  <ApprovalToggle value={approved} onChange={(v) => edit(field.key, { approved: v })} />
+                </div>
+                {removableColumn && (
+                  <div className="text-right sm:pt-1.5">
+                    {row.removable && (
+                      <button
+                        type="button"
+                        className="py-1.5 text-xs text-slate-500 hover:text-rose-300"
+                        onClick={async () => {
+                          await api.del(`/me/fields/${enc(field.key)}`);
+                          await onChanged();
+                        }}
+                      >
+                        Remove
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
       </div>
 
       {rows.length > 0 && (
@@ -563,7 +556,7 @@ function ApprovalToggle({ value, onChange }: { value: boolean; onChange: (v: boo
           key={String(v)}
           type="button"
           onClick={() => onChange(v)}
-          className={`whitespace-nowrap px-2 py-1 ${value === v ? "bg-white text-black" : "text-slate-400 hover:text-white"}`}
+          className={`whitespace-nowrap px-3 py-2 sm:px-2 sm:py-1 ${value === v ? "bg-white text-black" : "text-slate-400 hover:text-white"}`}
         >
           {v ? "Approved" : "Not approved"}
         </button>

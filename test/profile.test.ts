@@ -143,8 +143,8 @@ describe("the Approved / Not approved switch", () => {
     expect((await approval(user.token, "name", false)).status).toBe(200);
     expect((await profile(site.apiKey, credential, ["name"])).profile).toEqual({});
 
-    // Editing keeps it not approved.
-    await setDetail(user.token, "name", "Ada King");
+    // Editing (without touching the switch) keeps it not approved.
+    await api().put("/me/profile/values/name").set(auth(user.token)).send({ value: "Ada King" });
     expect((await prisma.profileValue.findFirstOrThrow({ where: { userId: user.id, key: "name" } })).status).toBe("held");
     expect((await profile(site.apiKey, credential, ["name"])).profile).toEqual({});
 

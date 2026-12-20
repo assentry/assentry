@@ -104,23 +104,17 @@ oauthAuthorizeRouter.get("/authorize", async (req, res) => {
     );
   }
 
-  // Reconnecting an assistant shouldn't leave a stale connection behind:
-  // offer to replace an existing one, carrying its permissions over.
+  // Each AI can be connected once. One that's already connected can't be
+  // picked until the person disconnects it in their dashboard.
   const sessionUser = await prisma.user.findUnique({ where: { id: sessionUserId }, select: { email: true } });
-  const existing = await prisma.agent.findMany({
-    where: { userId: sessionUserId, revokedAt: null, secretHash: { not: null } },
-    orderBy: { createdAt: "desc" },
-  });
-  const replaceChoices = existing.length
-    ? `<label>Already connected</label>
-        ${existing
-          .map(
-            (a, i) => `<label class="choice"><input type="radio" name="replace_agent" value="${escapeHtml(a.id)}">
-          Replace ${escapeHtml(a.label || PLATFORM_LABELS[a.platform as keyof typeof PLATFORM_LABELS] || a.platform)}
-          <span class="muted">(connected ${a.createdAt.toISOString().slice(0, 10)}). Its permissions move to this connection and the old one is disconnected.</span></label>`
-          )
-          .join("")}
-        <label class="choice"><input type="radio" name="replace_agent" value="" checked> Keep it and add this as another connection</label>`
+  const connected = await connectedPlatforms(sessionUserId);
+  const platforms = Object.entries(PLATFORM_LABELS) as [Platform, string][];
+  const firstFree = platforms.find(([value]) => !connected.has(value))?.[0];
+  const connectedNote = connected.size
+    ? `<p class="hint">Each AI can be connected once. Already connected: <strong>${platforms
+        .filter(([value]) => connected.has(value))
+        .map(([, label]) => escapeHtml(label))
+        .join(", ")}</strong>. To connect one of these again, disconnect it in your Assentry dashboard first.</p>`
     : "";
 
   res.send(
@@ -131,11 +125,15 @@ oauthAuthorizeRouter.get("/authorize", async (req, res) => {
       <form method="post" action="/oauth/authorize">
         ${hidden}
         ${csrfField(req, res)}
-        ${replaceChoices}
+        ${connectedNote}
         <label>Which AI is this?</label>
         <select name="platform">
-          ${Object.entries(PLATFORM_LABELS)
-            .map(([value, label]) => `<option value="${value}">${label}</option>`)
+          ${platforms
+            .map(([value, label]) =>
+              connected.has(value)
+                ? `<option value="${value}" disabled>${label} (already connected)</option>`
+                : `<option value="${value}"${value === firstFree ? " selected" : ""}>${label}</option>`
+            )
             .join("")}
         </select>
         <label>Label (optional)</label>
@@ -212,7 +210,6 @@ const consentBodySchema = z.object({
   code_challenge_method: z.literal("S256"),
   platform: z.enum(["claude", "chatgpt", "grok", "other"]).default("claude"),
   label: z.string().optional(),
-  replace_agent: z.string().optional(),
 });
 
 // The actual consent decision. Re-validates client_id/redirect_uri against
@@ -224,8 +221,7 @@ oauthAuthorizeRouter.post("/authorize", async (req, res) => {
   if (!parsed.success) {
     return res.status(400).send(page("Invalid request", "<p>Something was missing from that submission.</p>"));
   }
-  const { decision, client_id, redirect_uri, state, code_challenge, code_challenge_method, platform, label, replace_agent } =
-    parsed.data;
+  const { decision, client_id, redirect_uri, state, code_challenge, code_challenge_method, platform, label } = parsed.data;
 
   const client = await resolveClient(client_id, redirect_uri);
   if (!client) {
@@ -246,13 +242,18 @@ oauthAuthorizeRouter.post("/authorize", async (req, res) => {
     return res.status(401).send(page("Session expired", "<p>Your session expired. Go back and log in again.</p>"));
   }
 
-  // Only an active connection of this same person can be replaced.
-  const replaced = replace_agent
-    ? await prisma.agent.findFirst({ where: { id: replace_agent, userId, revokedAt: null } })
-    : null;
+  if ((await connectedPlatforms(userId)).has(platform)) {
+    return res.status(409).send(
+      page(
+        "Already connected",
+        `<p>${escapeHtml(PLATFORM_LABELS[platform])} is already connected to your Assentry account, and each AI can be connected once.</p>
+        <p class="hint">To connect it again, disconnect it in your Assentry dashboard first, then start connecting again from your AI app.</p>`
+      )
+    );
+  }
 
   const agent = await prisma.agent.create({
-    data: { userId, platform, label: label || replaced?.label || undefined },
+    data: { userId, platform, label: label || undefined },
   });
 
   const code = generateAuthorizationCode();
@@ -265,7 +266,6 @@ oauthAuthorizeRouter.post("/authorize", async (req, res) => {
       redirectUri: redirect_uri,
       codeChallenge: code_challenge,
       codeChallengeMethod: code_challenge_method,
-      replacesAgentId: replaced?.id ?? null,
       expiresAt: new Date(Date.now() + 60_000),
     },
   });
@@ -273,6 +273,21 @@ oauthAuthorizeRouter.post("/authorize", async (req, res) => {
   const qs = new URLSearchParams({ code, state }).toString();
   res.redirect(`${redirect_uri}?${qs}`);
 });
+
+type Platform = keyof typeof PLATFORM_LABELS;
+
+/**
+ * The AIs this person already has connected. Each can be connected once, so
+ * these can't be connected again until disconnected. "Other" covers many
+ * different AIs, so it never counts as taken.
+ */
+export async function connectedPlatforms(userId: string): Promise<Set<string>> {
+  const agents = await prisma.agent.findMany({
+    where: { userId, revokedAt: null, secretHash: { not: null }, platform: { not: "other" } },
+    select: { platform: true },
+  });
+  return new Set(agents.map((a) => a.platform));
+}
 
 // "Not you?": ends the browser session and goes back to the login form for
 // the same connection request.
