@@ -29,6 +29,7 @@ npx prisma generate >/dev/null
 
 export FILE_STORAGE_DIR="${FILE_STORAGE_DIR:-.uploads}"
 export NEXT_PUBLIC_API_BASE_URL="http://localhost:4000"
+export WEB_BASE_URL="http://localhost:3000"
 
 trap 'kill 0' EXIT
 npm run dev &

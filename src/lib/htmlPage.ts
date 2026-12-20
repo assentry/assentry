@@ -10,6 +10,9 @@ export function escapeHtml(value: string): string {
     .replace(/'/g, "&#39;");
 }
 
+// Where the website (privacy, terms, help) lives. A self-hosted copy sets its own.
+const WEB = (process.env.WEB_BASE_URL || "https://assentry.io").replace(/\/+$/, "");
+
 export function page(title: string, body: string): string {
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="dark"><title>${escapeHtml(title)} · Assentry</title>
@@ -72,11 +75,15 @@ export function page(title: string, body: string): string {
   .facts p + p { margin-top: 6px; }
   label.choice { display: flex; gap: 8px; align-items: flex-start; margin-top: 10px; font-size: 0.875rem; color: #e2e8f0; }
   label.choice input { width: auto; margin-top: 3px; }
+  .legal { display: flex; justify-content: center; gap: 20px; margin-top: 20px; font-size: 0.8125rem; }
+  .legal a { color: #64748b; text-decoration: none; padding: 6px 2px; }
+  .legal a:hover { color: #cbd5e1; }
   @media (max-width: 420px) { body { padding: 24px 16px; } .card { padding: 22px; } }
   @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
 </style></head>
 <body><main>
   <div class="brand"><span class="name">Assentry</span><span class="tagline">open source delegated sign-in for AI agents</span></div>
   <div class="card"><h1>${escapeHtml(title)}</h1>${body}</div>
+  <nav class="legal"><a href="${WEB}/privacy">Privacy</a><a href="${WEB}/terms">Terms</a><a href="${WEB}/claude">Help</a></nav>
 </main></body></html>`;
 }

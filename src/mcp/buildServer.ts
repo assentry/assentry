@@ -31,7 +31,7 @@ const CODE_SOURCE_RULE =
 
 export function buildMcpServerForAgent(agentId: string): McpServer {
   const server = new McpServer(
-    { name: "assentry", version: "0.1.0" },
+    { name: "assentry", title: "Assentry", version: "0.1.0", websiteUrl: "https://assentry.io" },
     {
       instructions:
         "Assentry lets you act on participating websites for the person who connected you, with their permission. " +
@@ -47,6 +47,8 @@ export function buildMcpServerForAgent(agentId: string): McpServer {
   server.registerTool(
     "list_my_authorizations",
     {
+      title: "List my permissions",
+      annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
       description:
         "List what this agent is currently authorised to do for the person who connected it, " +
         "including what data it may disclose and when each authorisation expires.",
@@ -70,6 +72,8 @@ export function buildMcpServerForAgent(agentId: string): McpServer {
   server.registerTool(
     "get_credential",
     {
+      title: "Get a sign-in credential for a site",
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
       description:
         "For sites you reach over HTTP rather than in a browser: fetch a credential for one specific " +
         "authorisation (grant id from list_my_authorizations) and one participating site (its domain), to send " +
@@ -114,6 +118,8 @@ export function buildMcpServerForAgent(agentId: string): McpServer {
   server.registerTool(
     "approve_sign_in",
     {
+      title: "Approve a site's sign-in code",
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
       description:
         "Sign in to a participating website you're browsing. The site shows an Assentry sign-in code " +
         "(a long code starting with asq_). Fetch it as described below and pass it here; this call returns a " +
@@ -199,6 +205,8 @@ export function buildMcpServerForAgent(agentId: string): McpServer {
   server.registerTool(
     "list_requested_details",
     {
+      title: "List details sites have asked for",
+      annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
       description:
         "List details that participating sites have asked the person for and that aren't available yet: each " +
         "with the site, key, label, type and whether it's required. The person has been notified in the Assentry app. " +
@@ -221,6 +229,8 @@ export function buildMcpServerForAgent(agentId: string): McpServer {
   server.registerTool(
     "suggest_detail",
     {
+      title: "Suggest a detail for the person to confirm",
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
       description:
         "Suggest a value for one of the person's details that a site asked for (see list_requested_details). " +
         "Only suggest what you know for certain from the person; never guess or invent. The suggestion is saved as " +
