@@ -155,7 +155,7 @@ export function MultiSelect({
   }
 
   return (
-    <div ref={containerRef} className="relative">
+    <div ref={containerRef} className="relative" data-dropdown-open={open || undefined}>
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
@@ -184,7 +184,7 @@ export function MultiSelect({
       </button>
 
       {open && (
-        <div className="absolute z-20 mt-1 w-full rounded-lg border border-white/10 bg-navy-900 p-1.5 shadow-xl shadow-black/40">
+        <div className="absolute z-20 mt-1 max-h-[min(20rem,60vh)] w-full overflow-y-auto overscroll-contain rounded-lg border border-white/10 bg-navy-900 p-1.5 shadow-xl shadow-black/40">
           {options.map((option) => {
             const checked = selected.includes(option.value);
             return (
