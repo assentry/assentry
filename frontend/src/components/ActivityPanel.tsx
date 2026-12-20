@@ -43,9 +43,7 @@ export function ActivityPanel({
               aria-controls={`activity-view-${t.id}`}
               onClick={() => setView(t.id)}
               className={`flex min-h-[2.75rem] items-center justify-center gap-2 rounded-lg px-3 text-sm font-medium transition-colors ${
-                active
-                  ? "bg-white/10 text-white"
-                  : "text-slate-400 hover:bg-white/5 hover:text-slate-200"
+                active ? "bg-white/10 text-white" : "text-slate-400 hover:bg-white/5 hover:text-slate-200"
               }`}
             >
               {t.label}
@@ -61,16 +59,8 @@ export function ActivityPanel({
           );
         })}
       </div>
-      <div
-        role="tabpanel"
-        id={`activity-view-${view}`}
-        aria-labelledby={`activity-tab-${view}`}
-      >
-        {view === "signins" ? (
-          <SignInsPanel onSitesChanged={onSitesChanged} />
-        ) : (
-          <AuditPanel logs={logs} />
-        )}
+      <div role="tabpanel" id={`activity-view-${view}`} aria-labelledby={`activity-tab-${view}`}>
+        {view === "signins" ? <SignInsPanel onSitesChanged={onSitesChanged} /> : <AuditPanel logs={logs} />}
       </div>
     </div>
   );
