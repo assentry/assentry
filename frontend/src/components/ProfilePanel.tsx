@@ -1,6 +1,6 @@
 "use client";
 
-import { getCountryCallingCode, isSupportedCountry, parsePhoneNumberFromString, type CountryCode } from "libphonenumber-js";
+import { getCountries, getCountryCallingCode, isSupportedCountry, parsePhoneNumberFromString, type CountryCode, type PhoneNumber } from "libphonenumber-js";
 import { Bot, ChevronDown, Download, FileUp, Plus, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, API_BASE_URL, getToken } from "../lib/api";
@@ -617,6 +617,17 @@ function homeCountry(): CountryCode {
   return "GB";
 }
 
+// For dialling codes shared by several countries, the one to show when a
+// number alone doesn't say which (e.g. +1 is the US, +44 the UK).
+const MAIN_COUNTRY: Record<string, CountryCode> = { "1": "US", "7": "RU", "44": "GB", "47": "NO", "61": "AU", "262": "RE", "290": "SH", "358": "FI", "590": "GP", "599": "CW" };
+
+/** The country a saved number belongs to, from its dialling code when it can't be told exactly. */
+function countryOf(p: PhoneNumber): CountryCode {
+  if (p.country) return p.country;
+  const code = p.countryCallingCode;
+  return MAIN_COUNTRY[code] ?? getCountries().find((c) => getCountryCallingCode(c) === code) ?? homeCountry();
+}
+
 /**
  * A phone number as a country (flag and dialling code) plus the number itself.
  * The value is always the full international number, e.g. +447700900123.
@@ -627,7 +638,7 @@ function PhoneInput({ id, value, onChange }: { id: string; value: string; onChan
     []
   );
   const parsed = value ? parsePhoneNumberFromString(value) : undefined;
-  const [country, setCountry] = useState<CountryCode>(() => parsed?.country ?? homeCountry());
+  const [country, setCountry] = useState<CountryCode>(() => (parsed ? countryOf(parsed) : homeCountry()));
   const [local, setLocal] = useState(() => (parsed ? parsed.formatNational() : value.replace(/^\+\d+\s*/, "")));
   const lastSent = useRef(value);
 
@@ -636,7 +647,7 @@ function PhoneInput({ id, value, onChange }: { id: string; value: string; onChan
     if (value === lastSent.current) return;
     lastSent.current = value;
     const p = value ? parsePhoneNumberFromString(value) : undefined;
-    if (p?.country) setCountry(p.country);
+    if (p) setCountry(countryOf(p));
     setLocal(p ? p.formatNational() : "");
   }, [value]);
 
