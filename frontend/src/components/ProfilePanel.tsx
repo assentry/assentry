@@ -50,7 +50,7 @@ interface ProfileData {
 
 const enc = encodeURIComponent;
 
-export function ProfilePanel({ accountEmail, onNoticesChanged }: { accountEmail: string; onNoticesChanged?: () => void }) {
+export function ProfilePanel({ onNoticesChanged }: { accountEmail?: string; onNoticesChanged?: () => void }) {
   const [data, setData] = useState<ProfileData | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -111,7 +111,6 @@ export function ProfilePanel({ accountEmail, onNoticesChanged }: { accountEmail:
         <DataTable
           rows={data.standard.map((f) => ({ field: f, displayKey: f.key }))}
           values={data.values}
-          accountEmail={accountEmail}
           emailVerification={data.emailVerification}
           onChanged={load}
         />
@@ -346,14 +345,12 @@ const same = (a: unknown, b: unknown) => JSON.stringify(isEmpty(a) ? null : a) =
 function DataTable({
   rows,
   values,
-  accountEmail,
   emailVerification,
   onChanged,
   removableColumn = false,
 }: {
   rows: TableRow[];
   values: Record<string, Entry>;
-  accountEmail?: string;
   emailVerification?: { email: string; verified: boolean } | null;
   onChanged: () => Promise<void>;
   removableColumn?: boolean;
@@ -490,7 +487,6 @@ function DataTable({
                             id={id}
                             field={field}
                             value={value}
-                            placeholder={isEmail ? accountEmail : undefined}
                             onChange={(v) => edit(field.key, { value: v, valueEdited: true })}
                           />
                         </div>
