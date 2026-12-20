@@ -228,7 +228,7 @@ export function DeveloperConsole() {
             ))}
           </div>
         </aside>
-        <main className="mx-auto w-full max-w-4xl px-4 py-8 sm:px-8">
+        <main className="w-full px-4 py-8 sm:px-8">
           {error ? (
             <p className="text-sm text-rose-300">{error}</p>
           ) : (
@@ -289,9 +289,7 @@ export function DeveloperConsole() {
           <h2 className="text-sm font-medium text-slate-400">{title}</h2>
         </header>
         <main
-          className={`mx-auto px-4 py-6 sm:px-8 sm:py-8 ${
-            view.kind === "docs" ? "max-w-3xl" : view.kind === "app" && view.section === "details" ? "max-w-6xl" : "max-w-4xl"
-          }`}
+          className={`w-full px-4 py-6 sm:px-8 sm:py-8 ${view.kind === "docs" ? "mx-auto max-w-3xl" : ""}`}
         >
           {revealed && <RevealedKeyNotice revealed={revealed} onDismiss={() => setRevealed(null)} />}
 

@@ -122,7 +122,7 @@ export default function DashboardPage() {
           <h2 className="text-sm font-medium text-slate-400">{TITLES[tab]}</h2>
         </header>
 
-        <main className="mx-auto max-w-4xl px-4 py-6 sm:px-8 sm:py-8">
+        <main className="w-full px-4 py-6 sm:px-8 sm:py-8">
           {loading ? (
             <DashboardSkeleton />
           ) : (
