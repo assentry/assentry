@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowLeft, Bot } from "lucide-react";
+import { ArrowLeft, Bot, Check } from "lucide-react";
 import { useState } from "react";
 import { api } from "../lib/api";
 import type { Agent, Grant, Platform } from "../lib/types";
@@ -145,7 +145,7 @@ export function AgentDetail({
         )}
       </Card>
 
-      {active && <GrantForm agent={agent} onGranted={onChange} />}
+      {active && <GrantForm agent={agent} grants={own} onGranted={onChange} />}
 
       <Card>
         <h2 className="mb-4 text-sm font-semibold text-white">Permissions</h2>
@@ -181,7 +181,7 @@ export function AgentDetail({
   );
 }
 
-function GrantForm({ agent, onGranted }: { agent: Agent; onGranted: () => void }) {
+function GrantForm({ agent, grants, onGranted }: { agent: Agent; grants: Grant[]; onGranted: () => void }) {
   const standardFields = useStandardFields();
   const fieldOptions = (standardFields ?? []).map((f) => ({ value: f.key, label: f.label }));
   const [fields, setFields] = useState<string[]>(["name", "email"]);
@@ -189,6 +189,13 @@ function GrantForm({ agent, onGranted }: { agent: Agent; onGranted: () => void }
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  // An active permission for exactly these details already exists: granting
+  // again would only add a duplicate.
+  const sameDetails = (a: string[], b: string[]) => a.length === b.length && a.every((k) => b.includes(k));
+  const alreadyGranted = grants.some(
+    (g) => !g.revokedAt && new Date(g.expiresAt) > new Date() && sameDetails(g.consentedFields, fields)
+  );
 
   async function grant(e: React.FormEvent) {
     e.preventDefault();
@@ -230,9 +237,23 @@ function GrantForm({ agent, onGranted }: { agent: Agent; onGranted: () => void }
             />
           </div>
         </div>
-        <Button type="submit" disabled={busy}>
-          {busy ? "Granting…" : "Grant permission"}
+        <Button type="submit" disabled={busy || alreadyGranted}>
+          {alreadyGranted ? (
+            <>
+              <Check className="h-3.5 w-3.5" /> Granted
+            </>
+          ) : busy ? (
+            "Granting…"
+          ) : (
+            "Grant permission"
+          )}
         </Button>
+        {alreadyGranted && !done && (
+          <p className="text-xs text-slate-500">
+            It already has an active permission for these details. Choose different details to grant another, or revoke it
+            below.
+          </p>
+        )}
         {error && <p className="text-sm text-rose-300">{error}</p>}
       </form>
       {done && (
