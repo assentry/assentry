@@ -24,6 +24,45 @@ function grantStatus(grant: Grant): { label: string; tone: "success" | "danger" 
  * One agent: what it is, the permissions it holds, and (while it's
  * connected) where the person grants it new ones.
  */
+/** Deletes a revoked agent after a second tap: "Delete agent", then "Delete for good?". */
+export function DeleteAgentButton({ agent, onDeleted, label = "Delete agent" }: { agent: Agent; onDeleted: () => void; label?: string }) {
+  const [confirming, setConfirming] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function remove() {
+    setBusy(true);
+    setError(null);
+    try {
+      await api.del(`/agents/${agent.id}`);
+      onDeleted();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Couldn't delete it.");
+      setBusy(false);
+    }
+  }
+
+  return (
+    <span className="inline-flex flex-wrap items-center gap-2">
+      {confirming ? (
+        <>
+          <Button variant="danger" onClick={remove} disabled={busy}>
+            {busy ? "Deleting…" : "Delete for good?"}
+          </Button>
+          <Button variant="ghost" onClick={() => setConfirming(false)} disabled={busy}>
+            Cancel
+          </Button>
+        </>
+      ) : (
+        <Button variant="danger" onClick={() => setConfirming(true)}>
+          {label}
+        </Button>
+      )}
+      {error && <span className="text-xs text-rose-300">{error}</span>}
+    </span>
+  );
+}
+
 export function AgentDetail({
   agent,
   grants,
@@ -83,17 +122,25 @@ export function AgentDetail({
           </div>
           <div className="flex items-center gap-3">
             <Badge tone={active ? "success" : "neutral"}>{active ? "Connected" : "Revoked"}</Badge>
-            {active && (
+            {active ? (
               <Button variant="danger" onClick={revokeAgent} disabled={revoking}>
                 {revoking ? "Revoking…" : "Revoke agent"}
               </Button>
+            ) : (
+              <DeleteAgentButton
+                agent={agent}
+                onDeleted={() => {
+                  onBack();
+                  onChange();
+                }}
+              />
             )}
           </div>
         </div>
         {!active && (
           <p className="mt-4 text-sm text-slate-400">
             This agent is disconnected, so it can&apos;t be given new permissions. To use it again, connect it again from
-            the agents list.
+            the agents list. Deleting it removes it and its past permissions for good; your activity history stays.
           </p>
         )}
       </Card>

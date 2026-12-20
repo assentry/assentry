@@ -4,7 +4,7 @@ import { Bot, Check, ChevronRight, Copy, ExternalLink } from "lucide-react";
 import { useMemo, useState } from "react";
 import { api, API_BASE_URL } from "../lib/api";
 import type { Agent, Grant, Platform } from "../lib/types";
-import { AgentDetail } from "./AgentDetail";
+import { AgentDetail, DeleteAgentButton } from "./AgentDetail";
 import { Badge, Button, Card, EmptyState } from "./ui";
 
 const PLATFORM_LABELS: Record<Platform, string> = {
@@ -166,7 +166,7 @@ export function AgentsPanel({ agents, grants, onChange }: { agents: Agent[]; gra
 
       <Card>
         <h2 className="mb-1 text-sm font-semibold text-white">Your agents</h2>
-        <p className="mb-3 text-sm text-slate-400">Open an agent to grant it permissions, see what it holds, or revoke it.</p>
+        <p className="mb-3 text-sm text-slate-400">Open an agent to grant it permissions, see what it holds, or revoke it. Revoked agents can be deleted.</p>
         {agents.length === 0 ? (
           <EmptyState>No agents connected yet.</EmptyState>
         ) : (
@@ -198,7 +198,9 @@ export function AgentsPanel({ agents, grants, onChange }: { agents: Agent[]; gra
                   <Badge tone={agent.revokedAt ? "neutral" : "success"}>
                     {agent.revokedAt ? "Revoked" : "Active"}
                   </Badge>
-                  {!agent.revokedAt && (
+                  {agent.revokedAt ? (
+                    <DeleteAgentButton agent={agent} onDeleted={onChange} label="Delete" />
+                  ) : (
                     <Button variant="danger" onClick={() => revoke(agent.id)}>
                       Revoke
                     </Button>
