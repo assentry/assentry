@@ -5,7 +5,7 @@ import { useMemo, useState } from "react";
 import { api, API_BASE_URL } from "../lib/api";
 import type { Agent, Grant, Platform } from "../lib/types";
 import { AgentDetail, DeleteAgentButton } from "./AgentDetail";
-import { Badge, Button, Card, EmptyState } from "./ui";
+import { Badge, Button, Card, EmptyState, Label, Select } from "./ui";
 
 const PLATFORM_LABELS: Record<Platform, string> = {
   claude: "Claude",
@@ -103,28 +103,21 @@ export function AgentsPanel({ agents, grants, onChange }: { agents: Agent[]; gra
               : "Choose your AI. This platform doesn't yet support one-click setup, so we'll copy the address for you to paste in."}
         </p>
 
-        <div role="radiogroup" aria-label="Your AI" className="mb-4 grid grid-cols-2 gap-2 sm:grid-cols-4">
-          {providers.map((key) => {
-            const isTaken = connected.has(key);
-            const isChosen = key === provider;
-            return (
-              <button
-                key={key}
-                type="button"
-                role="radio"
-                aria-checked={isChosen}
-                onClick={() => setProvider(key)}
-                className={`min-h-[3.25rem] rounded-lg border px-3 py-2 text-left transition-colors ${
-                  isChosen ? "border-white/40 bg-white/10" : "border-white/10 bg-white/[0.03] hover:bg-white/5"
-                } ${isTaken ? "opacity-50" : ""}`}
-              >
-                <span className={`block text-sm font-medium ${isTaken ? "text-slate-500" : "text-slate-100"}`}>
-                  {CONNECT_PROVIDERS[key].label}
-                </span>
-                {isTaken && <span className="block text-xs text-slate-500">Already connected</span>}
-              </button>
-            );
-          })}
+        <div className="mb-4">
+          <Label htmlFor="connect-ai">Your AI</Label>
+          <Select
+            id="connect-ai"
+            value={provider}
+            onChange={(e) => setProvider(e.target.value as ConnectProvider)}
+            className="min-h-[2.75rem]"
+          >
+            {providers.map((key) => (
+              <option key={key} value={key} disabled={connected.has(key)}>
+                {CONNECT_PROVIDERS[key].label}
+                {connected.has(key) ? " (Already connected)" : ""}
+              </option>
+            ))}
+          </Select>
         </div>
 
         {taken ? (
