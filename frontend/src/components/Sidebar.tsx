@@ -39,7 +39,7 @@ export function Sidebar({
     <>
       <div>
         <div className="mb-8 flex items-center justify-between px-2">
-          <Logo />
+          <Logo onClick={() => selectTab("overview")} label="Assentry: go to Overview" />
           <button
             onClick={() => setMobileOpen(false)}
             className="rounded-md p-1 text-slate-400 hover:bg-white/5 hover:text-slate-200 lg:hidden"
@@ -99,7 +99,7 @@ export function Sidebar({
     <>
       {/* Mobile top bar */}
       <header className="flex items-center justify-between border-b border-white/10 bg-navy-900 px-4 py-3 lg:hidden">
-        <Logo />
+        <Logo onClick={() => selectTab("overview")} label="Assentry: go to Overview" />
         <button
           onClick={() => setMobileOpen(true)}
           className="rounded-md p-1.5 text-slate-400 hover:bg-white/5"

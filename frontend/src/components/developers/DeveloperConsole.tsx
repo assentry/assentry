@@ -267,7 +267,12 @@ export function DeveloperConsole() {
     <div className="flex min-h-screen flex-col bg-navy-950 lg:flex-row">
       {/* Mobile top bar */}
       <header className="flex items-center justify-between border-b border-white/10 bg-navy-900 px-4 py-3 lg:hidden">
-        <ConsoleBrand />
+        <ConsoleBrand
+          onHome={() => {
+            go({ kind: "apps" });
+            setMobileOpen(false);
+          }}
+        />
         <button onClick={() => setMobileOpen(true)} className="rounded-md p-1.5 text-slate-400 hover:bg-white/5" aria-label="Open menu">
           <Menu className="h-5 w-5" />
         </button>
@@ -437,10 +442,10 @@ function DocsView({
   );
 }
 
-function ConsoleBrand() {
+function ConsoleBrand({ onHome }: { onHome?: () => void }) {
   return (
     <div className="flex items-center gap-2">
-      <Logo />
+      <Logo onClick={onHome ?? (() => {})} label="Assentry: go to your apps" />
       <span className="rounded-full border border-white/30 bg-white/10 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-neutral-200">
         Developers
       </span>
@@ -482,7 +487,12 @@ function ConsoleSidebar({
   return (
     <div className="flex h-full flex-col">
       <div className="mb-8 flex items-center justify-between px-2">
-        <ConsoleBrand />
+        <ConsoleBrand
+          onHome={() => {
+            go({ kind: "apps" });
+            onClose();
+          }}
+        />
         <button onClick={onClose} className="rounded-md p-1 text-slate-400 hover:bg-white/5 lg:hidden" aria-label="Close menu">
           <X className="h-5 w-5" />
         </button>
