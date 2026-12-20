@@ -3,6 +3,16 @@
 import { Check, ChevronDown, Plus, X } from "lucide-react";
 import type { ButtonHTMLAttributes, InputHTMLAttributes, ReactNode, SelectHTMLAttributes } from "react";
 import { useEffect, useRef, useState } from "react";
+import { TYPE_LABELS, type FieldType } from "../lib/profileFields";
+
+/** A data type, drawn the same in the developer console and the person's profile. */
+export function TypeChip({ type }: { type: FieldType }) {
+  return (
+    <span className="inline-flex whitespace-nowrap rounded-md border border-white/15 bg-white/5 px-2 py-0.5 text-xs font-medium text-slate-200">
+      {TYPE_LABELS[type]}
+    </span>
+  );
+}
 
 export function Card({ children, className = "" }: { children: ReactNode; className?: string }) {
   return (

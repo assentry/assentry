@@ -27,7 +27,7 @@ import { clearDevToken, devApi, getDevToken, type DeclaredField, type Developer,
 import { FIELD_TYPES, TYPE_LABELS, useStandardFields, type FieldType } from "../../lib/profileFields";
 import { Logo } from "../Logo";
 import { DOC_SECTIONS, DocsArticle } from "./DeveloperDocs";
-import { Badge, Button, Card, EmptyState, Input, Label, Select } from "../ui";
+import { Badge, Button, Card, EmptyState, Input, Label, Select, TypeChip } from "../ui";
 
 interface RevealedKey {
   appName: string;
@@ -1326,13 +1326,6 @@ function DeclaredFieldsEditor({ app, onSaved }: { app: DeveloperApp; onSaved: ()
   );
 }
 
-function TypeChip({ type }: { type: FieldType }) {
-  return (
-    <span className="inline-flex whitespace-nowrap rounded-md border border-white/15 bg-white/5 px-2 py-0.5 text-xs font-medium text-slate-200">
-      {TYPE_LABELS[type]}
-    </span>
-  );
-}
 
 function RequiredToggle({ value, onChange }: { value: boolean; onChange: (v: boolean) => void }) {
   return (
