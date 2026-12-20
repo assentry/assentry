@@ -96,8 +96,8 @@ oauthAuthorizeRouter.get("/authorize", async (req, res) => {
         <form method="post" action="/oauth/login">
           ${hidden}
           ${csrfField(req, res)}
-          <label>Email</label><input name="email" type="email" required>
-          <label>Password</label><input name="password" type="password" required>
+          <label for="email">Email</label><input id="email" name="email" type="email" autocomplete="email" required>
+          <label for="password">Password</label><input id="password" name="password" type="password" autocomplete="current-password" required>
           <button class="approve" type="submit">Log in</button>
         </form>`
       )
@@ -120,14 +120,17 @@ oauthAuthorizeRouter.get("/authorize", async (req, res) => {
   res.send(
     page(
       "Connect an agent",
-      `<p class="hint"><strong>${escapeHtml(client.clientName ?? "An AI assistant")}</strong> wants to connect to your Assentry account. It won't be able to do anything until you separately authorise it for specific actions in the personal app.</p>
-      <p class="hint">Signed in as <strong>${escapeHtml(sessionUser?.email ?? "")}</strong>. After you connect, you'll be sent to <strong>${escapeHtml(new URL(redirect_uri).host)}</strong>. Only continue if that's the AI app you're setting up.</p>
+      `<p><strong>${escapeHtml(client.clientName ?? "An AI assistant")}</strong> wants to connect to your Assentry account. It can't do anything until you authorise it for specific actions in your Assentry dashboard.</p>
+      <div class="facts">
+        <p>Signed in as <strong>${escapeHtml(sessionUser?.email ?? "")}</strong></p>
+        <p>After you connect, you'll return to <strong>${escapeHtml(new URL(redirect_uri).host)}</strong>. Only continue if that's the AI app you're setting up.</p>
+      </div>
       <form method="post" action="/oauth/authorize">
         ${hidden}
         ${csrfField(req, res)}
         ${connectedNote}
-        <label>Which AI is this?</label>
-        <select name="platform">
+        <label for="platform">Which AI is this?</label>
+        <select id="platform" name="platform">
           ${platforms
             .map(([value, label]) =>
               connected.has(value)
@@ -136,15 +139,15 @@ oauthAuthorizeRouter.get("/authorize", async (req, res) => {
             )
             .join("")}
         </select>
-        <label>Label (optional)</label>
-        <input name="label" placeholder="e.g. My personal assistant">
+        <label for="label">Label (optional)</label>
+        <input id="label" name="label" placeholder="e.g. My personal assistant" autocomplete="off">
         <button class="approve" type="submit" name="decision" value="approve">Connect</button>
         <button class="deny" type="submit" name="decision" value="deny">Cancel</button>
       </form>
       <form method="post" action="/oauth/logout">
         ${hidden}
         ${csrfField(req, res)}
-        <button class="deny" style="margin-left:0" type="submit">Not you? Log out</button>
+        <button class="link" type="submit">Not you? Log out</button>
       </form>`
     )
   );
@@ -186,8 +189,8 @@ oauthAuthorizeRouter.post("/login", async (req, res) => {
           <form method="post" action="/oauth/login">
             ${hiddenOAuthFields(oauthParams)}
             ${csrfField(req, res)}
-            <label>Email</label><input name="email" type="email" required>
-            <label>Password</label><input name="password" type="password" required>
+            <label for="email">Email</label><input id="email" name="email" type="email" autocomplete="email" required>
+            <label for="password">Password</label><input id="password" name="password" type="password" autocomplete="current-password" required>
             <button class="approve" type="submit">Log in</button>
           </form>`
         )
