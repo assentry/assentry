@@ -1,7 +1,8 @@
 "use client";
 
-import { Bot, Download, FileUp, Plus, Trash2 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { getCountryCallingCode, isSupportedCountry, parsePhoneNumberFromString, type CountryCode } from "libphonenumber-js";
+import { Bot, ChevronDown, Download, FileUp, Plus, Trash2 } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, API_BASE_URL, getToken } from "../lib/api";
 import {
   countryList,
@@ -602,6 +603,96 @@ function FileCell({ field, value, onChanged }: { field: FieldDescription; value?
   );
 }
 
+/** A country's flag, drawn from its two-letter code. */
+function flag(code: string): string {
+  return String.fromCodePoint(...[...code.toUpperCase()].map((c) => 0x1f1a5 + c.charCodeAt(0)));
+}
+
+/** The visitor's own country, as a starting point for a new phone number. */
+function homeCountry(): CountryCode {
+  try {
+    const region = new Intl.Locale(navigator.language).maximize().region;
+    if (region && isSupportedCountry(region)) return region as CountryCode;
+  } catch {}
+  return "GB";
+}
+
+/**
+ * A phone number as a country (flag and dialling code) plus the number itself.
+ * The value is always the full international number, e.g. +447700900123.
+ */
+function PhoneInput({ id, value, onChange }: { id: string; value: string; onChange: (v: unknown) => void }) {
+  const countries = useMemo(
+    () => countryList().filter(([code]) => isSupportedCountry(code)) as [CountryCode, string][],
+    []
+  );
+  const parsed = value ? parsePhoneNumberFromString(value) : undefined;
+  const [country, setCountry] = useState<CountryCode>(() => parsed?.country ?? homeCountry());
+  const [local, setLocal] = useState(() => (parsed ? parsed.formatNational() : value.replace(/^\+\d+\s*/, "")));
+  const lastSent = useRef(value);
+
+  // Reload when the saved value changes from outside (saved, discarded, deleted).
+  useEffect(() => {
+    if (value === lastSent.current) return;
+    lastSent.current = value;
+    const p = value ? parsePhoneNumberFromString(value) : undefined;
+    if (p?.country) setCountry(p.country);
+    setLocal(p ? p.formatNational() : "");
+  }, [value]);
+
+  function send(nextCountry: CountryCode, nextLocal: string) {
+    const digits = nextLocal.replace(/[^\d]/g, "");
+    let full: string | undefined;
+    if (digits) {
+      full = parsePhoneNumberFromString(nextLocal, nextCountry)?.number ?? `+${getCountryCallingCode(nextCountry)}${digits}`;
+    }
+    lastSent.current = full ?? "";
+    onChange(full);
+  }
+
+  return (
+    <div className="flex gap-2">
+      <div className="relative shrink-0">
+        <div
+          aria-hidden
+          className="pointer-events-none flex h-full items-center gap-1.5 rounded-lg border border-white/15 bg-white/5 px-2.5 text-sm text-slate-100"
+        >
+          <span className="text-base leading-none">{flag(country)}</span>
+          <span>+{getCountryCallingCode(country)}</span>
+          <ChevronDown className="h-3.5 w-3.5 text-slate-500" />
+        </div>
+        <select
+          aria-label="Country code"
+          value={country}
+          onChange={(e) => {
+            const next = e.target.value as CountryCode;
+            setCountry(next);
+            send(next, local);
+          }}
+          className="absolute inset-0 cursor-pointer opacity-0"
+        >
+          {countries.map(([code, name]) => (
+            <option key={code} value={code}>
+              {flag(code)} {name} +{getCountryCallingCode(code)}
+            </option>
+          ))}
+        </select>
+      </div>
+      <Input
+        id={id}
+        type="tel"
+        autoComplete="tel-national"
+        placeholder="Phone number"
+        value={local}
+        onChange={(e) => {
+          setLocal(e.target.value);
+          send(country, e.target.value);
+        }}
+      />
+    </div>
+  );
+}
+
 const inputClass =
   "w-full rounded-lg border border-white/15 bg-white/5 px-3 py-2 text-sm text-slate-100 placeholder:text-slate-500 focus:border-neutral-400 focus:outline-none focus:ring-1 focus:ring-neutral-400";
 
@@ -622,6 +713,8 @@ function ValueInput({
   const text = value === undefined || value === null ? "" : String(value);
 
   switch (field.type) {
+    case "phone":
+      return <PhoneInput id={id} value={text} onChange={onChange} />;
     case "long_text":
       return <textarea id={id} rows={4} className={inputClass} value={text} onChange={(e) => onChange(e.target.value)} />;
     case "boolean":
