@@ -20,6 +20,8 @@ import { domainVerificationRouter } from "./routes/domainVerification";
 import { getJwks } from "./lib/keys";
 import { fieldsCatalogueRouter, filesRouter } from "./routes/files";
 import { meRouter } from "./routes/me";
+import { meAppRouter } from "./routes/meApp";
+import { reachTickRouter } from "./routes/reachTick";
 import { verifyRouter } from "./routes/verify";
 
 export const app = express();
@@ -57,7 +59,11 @@ app.use("/auth", authRouter);
 app.use("/agents", agentsRouter);
 app.use("/grants", grantsRouter);
 app.use("/audit", auditRouter);
+app.use("/me", meAppRouter);
 app.use("/me", meRouter);
+
+// The scheduler runs the reaching-you job here (see lib/reach.ts).
+app.use("/internal", reachTickRouter);
 
 // Partner-facing (business SDK), API-key authenticated.
 app.use("/verify", verifyRouter);

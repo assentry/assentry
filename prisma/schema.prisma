@@ -23,6 +23,23 @@ model User {
   // sessions at once ("log out everywhere").
   sessionVersion Int @default(0)
 
+  // The person's photo, shown in the Assentry app only (never shared with sites).
+  avatarFileId String?
+
+  // Reaching the person when an agent is waiting on them (lib/reach.ts).
+  // Minutes from when the agent started waiting until each step. Ringing
+  // and email are off until the person turns them on. Quiet hours ("22:00"
+  // to "07:00", in their time zone) hold back urgent alerts and rings.
+  reachNotifyAfter  Int     @default(1)
+  reachUrgentAfter  Int     @default(10)
+  reachRing         Boolean @default(false)
+  reachRingAfter    Int     @default(20)
+  reachEmail        Boolean @default(false)
+  reachEmailAfter   Int     @default(60)
+  reachQuietStart   String?
+  reachQuietEnd     String?
+  timeZone          String?
+
   agents        Agent[]
   grants        Grant[]
   auditLogs     AuditLog[]
@@ -32,6 +49,9 @@ model User {
   files         StoredFile[]
   siteApprovals SiteApproval[]
   emailVerifications EmailVerification[]
+  appSessions   AppSession[]
+  devices       Device[]
+  nudges        Nudge[]
 }
 
 // One profile detail's value. `key` is a standard key ("email"), a person's
@@ -143,6 +163,10 @@ model Agent {
   refreshExpiresAt DateTime?
   // The OAuth client this connection was made through; only it may renew.
   oauthClientId    String?
+
+  // The person's say over how this agent may reach them (lib/reach.ts).
+  mayRing Boolean @default(true)
+  muted   Boolean @default(false)
 
   grants    Grant[]
   auditLogs AuditLog[]
@@ -419,4 +443,71 @@ model EmailVerification {
   createdAt  DateTime  @default(now())
 
   @@index([userId, email])
+}
+
+// A signed-in Assentry app on a phone. The app keeps people signed in: it
+// holds a long-lived refresh token (only its hash is stored) and swaps it for
+// a short access token when needed. Each swap replaces the refresh token; the
+// one before it keeps working for two minutes, so a retried request can't
+// sign anyone out, and using it after that ends the session (it was copied).
+model AppSession {
+  id             String    @id @default(uuid())
+  userId         String
+  user           User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  refreshHash    String    @unique
+  previousHash   String?   @unique
+  rotatedAt      DateTime?
+  // The person's session version when this began; "log out everywhere" ends it.
+  sessionVersion Int
+  deviceName     String?
+  platform       String? // "ios" | "android"
+  createdAt      DateTime  @default(now())
+  lastUsedAt     DateTime  @default(now())
+  revokedAt      DateTime?
+  device         Device?
+
+  @@index([userId])
+}
+
+// Where to reach a signed-in app: its push addresses. One per app session,
+// removed when that session signs out.
+model Device {
+  id           String     @id @default(uuid())
+  userId       String
+  user         User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  appSessionId String     @unique
+  appSession   AppSession @relation(fields: [appSessionId], references: [id], onDelete: Cascade)
+  platform     String // "ios" | "android"
+  // iOS: APNs token for alerts, PushKit token for rings. Android: one FCM token for both.
+  pushToken    String?
+  voipToken    String?
+  // "sandbox" for development builds, "production" for store builds (iOS).
+  apnsEnv      String     @default("production")
+  updatedAt    DateTime   @updatedAt
+
+  @@index([userId])
+}
+
+// One step the system took to reach a person about something an agent is
+// waiting on. Unique per thing and step, so nothing is ever sent twice.
+// Only the system creates these (lib/reach.ts); nothing a person or an agent
+// does can ring anyone directly.
+model Nudge {
+  id         String    @id @default(uuid())
+  userId     String
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  // What is waiting: "site" (SiteApproval), "request" (FieldRequest), "suggestion" (ProfileValue).
+  kind       String
+  // The waiting thing's id plus when it started waiting, so a new ask about the same thing starts afresh.
+  ref        String
+  itemId     String
+  step       String // "notify" | "urgent" | "ring" | "email"
+  agentId    String?
+  delivered  Boolean   @default(false)
+  // For rings: when the person answered or dismissed it in the app.
+  answeredAt DateTime?
+  createdAt  DateTime  @default(now())
+
+  @@unique([kind, ref, step])
+  @@index([userId, createdAt])
 }

@@ -1,0 +1,232 @@
+import fs from "fs";
+import http2 from "http2";
+import jwt from "jsonwebtoken";
+import { prisma } from "./prisma";
+
+// Push to the Assentry app.
+// - iPhone: Apple's push service directly. Alerts for notifications, and
+//   VoIP pushes for rings (only those can show the phone's own call screen).
+//   Needs APNS_KEY (the .p8 key's contents), APNS_KEY_ID and APNS_TEAM_ID;
+//   APNS_BUNDLE_ID defaults to io.assentry.app.
+// - Android: Firebase Cloud Messaging. Needs FCM_SERVICE_ACCOUNT (the
+//   service account JSON) or FCM_SERVICE_ACCOUNT_FILE (a path to it).
+// Without them, outside production, pushes are logged instead of sent.
+
+export interface PushMessage {
+  /** The Nudge id; for rings, also the call's id on the phone. */
+  id: string;
+  kind: string;
+  itemId: string;
+  title: string;
+  body: string;
+  agentName: string | null;
+}
+
+interface DeviceRow {
+  id: string;
+  platform: string;
+  pushToken: string | null;
+  voipToken: string | null;
+  apnsEnv: string;
+}
+
+const apns = () => {
+  const key = process.env.APNS_KEY?.replace(/\\n/g, "\n");
+  const keyId = process.env.APNS_KEY_ID;
+  const teamId = process.env.APNS_TEAM_ID;
+  if (!key || !keyId || !teamId) return null;
+  return { key, keyId, teamId, bundleId: process.env.APNS_BUNDLE_ID || "io.assentry.app" };
+};
+
+export const pushConfigured = () => ({ ios: Boolean(apns()), android: Boolean(fcmAccount()) });
+
+function logInstead(kind: string, devices: DeviceRow[], m: PushMessage) {
+  if (process.env.NODE_ENV === "test") return;
+  console.log(`[push] ${kind} to ${devices.length} phone(s): ${m.title}. ${m.body}`);
+}
+
+/** A notification. Urgent ones break through Focus (iPhone) and use the urgent channel (Android). */
+export async function sendAlert(devices: DeviceRow[], m: PushMessage, urgent: boolean): Promise<boolean> {
+  if (!devices.length) return false;
+  let any = false;
+  for (const d of devices) {
+    if (d.platform === "ios" && d.pushToken) {
+      const ok = await apnsSend(d, d.pushToken, "alert", {
+        aps: {
+          alert: { title: m.title, body: m.body },
+          sound: "default",
+          "interruption-level": urgent ? "time-sensitive" : "active",
+          "thread-id": m.kind,
+        },
+        assentry: { type: urgent ? "urgent" : "notify", id: m.id, kind: m.kind, itemId: m.itemId },
+      });
+      any ||= ok;
+    } else if (d.platform === "android" && d.pushToken) {
+      const ok = await fcmSend(d, {
+        token: d.pushToken,
+        android: { priority: "HIGH", notification: { channel_id: urgent ? "urgent" : "needs_you", tag: m.kind } },
+        notification: { title: m.title, body: m.body },
+        data: { type: urgent ? "urgent" : "notify", id: m.id, kind: m.kind, itemId: m.itemId },
+      });
+      any ||= ok;
+    }
+  }
+  return any;
+}
+
+/** Rings the phone: the system's own call screen, with Approve and Decline in the app. */
+export async function sendRing(devices: DeviceRow[], m: PushMessage): Promise<boolean> {
+  if (!devices.length) return false;
+  let any = false;
+  for (const d of devices) {
+    if (d.platform === "ios" && d.voipToken) {
+      const ok = await apnsSend(d, d.voipToken, "voip", {
+        ring: { id: m.id, kind: m.kind, itemId: m.itemId, title: m.title, body: m.body, agentName: m.agentName ?? "Your agent" },
+      });
+      any ||= ok;
+    } else if (d.platform === "android" && d.pushToken) {
+      // Data only: the app shows its full-screen call itself.
+      const ok = await fcmSend(d, {
+        token: d.pushToken,
+        android: { priority: "HIGH", ttl: "60s" },
+        data: { type: "ring", id: m.id, kind: m.kind, itemId: m.itemId, title: m.title, body: m.body, agentName: m.agentName ?? "Your agent" },
+      });
+      any ||= ok;
+    }
+  }
+  return any;
+}
+
+// ---- Apple ----
+
+let apnsJwt: { token: string; at: number } | null = null;
+function apnsBearer(cfg: NonNullable<ReturnType<typeof apns>>): string {
+  // Apple accepts a token for an hour and asks that it be reused, not remade per push.
+  if (apnsJwt && Date.now() - apnsJwt.at < 50 * 60 * 1000) return apnsJwt.token;
+  const token = jwt.sign({ iss: cfg.teamId, iat: Math.floor(Date.now() / 1000) }, cfg.key, {
+    algorithm: "ES256",
+    header: { alg: "ES256", kid: cfg.keyId },
+  });
+  apnsJwt = { token, at: Date.now() };
+  return token;
+}
+
+async function apnsSend(device: DeviceRow, token: string, type: "alert" | "voip", payload: object): Promise<boolean> {
+  const cfg = apns();
+  if (!cfg) {
+    if (process.env.NODE_ENV === "production") return false;
+    logInstead(type === "voip" ? "ring (iPhone)" : "alert (iPhone)", [device], payloadMessage(payload));
+    return false;
+  }
+  const host = device.apnsEnv === "sandbox" ? "https://api.sandbox.push.apple.com" : "https://api.push.apple.com";
+  const topic = type === "voip" ? `${cfg.bundleId}.voip` : cfg.bundleId;
+  const body = JSON.stringify(payload);
+  return new Promise((resolve) => {
+    const client = http2.connect(host);
+    client.on("error", () => resolve(false));
+    const req = client.request({
+      ":method": "POST",
+      ":path": `/3/device/${token}`,
+      authorization: `bearer ${apnsBearer(cfg)}`,
+      "apns-topic": topic,
+      "apns-push-type": type,
+      "apns-priority": "10",
+      // A ring that can't arrive within a minute is no use; alerts may wait an hour.
+      "apns-expiration": String(Math.floor(Date.now() / 1000) + (type === "voip" ? 60 : 3600)),
+      "content-type": "application/json",
+    });
+    let status = 0;
+    let text = "";
+    req.on("response", (h) => (status = Number(h[":status"])));
+    req.on("data", (c) => (text += c));
+    req.on("end", async () => {
+      client.close();
+      if (status === 200) return resolve(true);
+      // The phone no longer has this address: stop using it.
+      if (status === 410 || /BadDeviceToken|Unregistered|DeviceTokenNotForTopic/.test(text)) {
+        await prisma.device
+          .update({ where: { id: device.id }, data: type === "voip" ? { voipToken: null } : { pushToken: null } })
+          .catch(() => {});
+      } else if (process.env.NODE_ENV !== "test") {
+        console.error(`[push] Apple said ${status}: ${text}`);
+      }
+      resolve(false);
+    });
+    req.setTimeout(10_000, () => {
+      req.close();
+      resolve(false);
+    });
+    req.end(body);
+  });
+}
+
+function payloadMessage(payload: object): PushMessage {
+  const p = payload as { ring?: PushMessage; aps?: { alert?: { title: string; body: string } }; assentry?: PushMessage };
+  const r = p.ring;
+  if (r) return r;
+  return { id: p.assentry?.id ?? "", kind: p.assentry?.kind ?? "", itemId: "", title: p.aps?.alert?.title ?? "", body: p.aps?.alert?.body ?? "", agentName: null };
+}
+
+// ---- Google ----
+
+interface ServiceAccount {
+  client_email: string;
+  private_key: string;
+  project_id: string;
+}
+
+let fcmCache: ServiceAccount | null | undefined;
+function fcmAccount(): ServiceAccount | null {
+  if (fcmCache !== undefined) return fcmCache;
+  try {
+    const raw = process.env.FCM_SERVICE_ACCOUNT ?? (process.env.FCM_SERVICE_ACCOUNT_FILE ? fs.readFileSync(process.env.FCM_SERVICE_ACCOUNT_FILE, "utf8") : null);
+    fcmCache = raw ? (JSON.parse(raw) as ServiceAccount) : null;
+  } catch {
+    fcmCache = null;
+  }
+  return fcmCache;
+}
+
+let fcmToken: { token: string; until: number } | null = null;
+async function fcmBearer(a: ServiceAccount): Promise<string | null> {
+  if (fcmToken && Date.now() < fcmToken.until) return fcmToken.token;
+  const now = Math.floor(Date.now() / 1000);
+  const assertion = jwt.sign(
+    { iss: a.client_email, scope: "https://www.googleapis.com/auth/firebase.messaging", aud: "https://oauth2.googleapis.com/token", iat: now, exp: now + 3600 },
+    a.private_key,
+    { algorithm: "RS256" },
+  );
+  const res = await fetch("https://oauth2.googleapis.com/token", {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer", assertion }),
+  }).catch(() => null);
+  if (!res?.ok) return null;
+  const j = (await res.json()) as { access_token: string; expires_in: number };
+  fcmToken = { token: j.access_token, until: Date.now() + (j.expires_in - 120) * 1000 };
+  return j.access_token;
+}
+
+async function fcmSend(device: DeviceRow, message: Record<string, unknown> & { data: Record<string, string> }): Promise<boolean> {
+  const a = fcmAccount();
+  if (!a) {
+    if (process.env.NODE_ENV === "production") return false;
+    logInstead(`${message.data.type} (Android)`, [device], { ...(message.data as unknown as PushMessage) });
+    return false;
+  }
+  const bearer = await fcmBearer(a);
+  if (!bearer) return false;
+  const res = await fetch(`https://fcm.googleapis.com/v1/projects/${a.project_id}/messages:send`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${bearer}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ message }),
+  }).catch(() => null);
+  if (res?.ok) return true;
+  const text = res ? await res.text() : "";
+  if (res && (res.status === 404 || /UNREGISTERED|INVALID_ARGUMENT/.test(text))) {
+    await prisma.device.update({ where: { id: device.id }, data: { pushToken: null } }).catch(() => {});
+  } else if (process.env.NODE_ENV !== "test") {
+    console.error(`[push] Firebase said ${res?.status}: ${text}`);
+  }
+  return false;
+}
