@@ -3,12 +3,10 @@
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import { AgentsPanel } from "../../components/AgentsPanel";
-import { AuditPanel } from "../../components/AuditPanel";
-import { GrantsPanel } from "../../components/GrantsPanel";
+import { ActivityPanel } from "../../components/ActivityPanel";
 import { OverviewPanel } from "../../components/OverviewPanel";
 import { ProfilePanel } from "../../components/ProfilePanel";
 import { Sidebar, type Tab } from "../../components/Sidebar";
-import { SignInsPanel } from "../../components/SignInsPanel";
 import { api, clearToken, getToken } from "../../lib/api";
 import type { Agent, AuditLog, Grant, User } from "../../lib/types";
 
@@ -82,6 +80,25 @@ export default function DashboardPage() {
     return () => clearInterval(timer);
   }, [user, refreshNotices]);
 
+  // Connecting an agent finishes on the AI's own site, in another tab. Check
+  // again as soon as the person comes back here, and every few seconds while
+  // they're on Agents, so a new connection shows up without a reload.
+  useEffect(() => {
+    if (!user) return;
+    const refresh = () => {
+      if (!document.hidden) refreshAgents().catch(() => {});
+    };
+    window.addEventListener("focus", refresh);
+    document.addEventListener("visibilitychange", refresh);
+    const timer = tab === "agents" ? setInterval(refresh, 4000) : undefined;
+    return () => {
+      window.removeEventListener("focus", refresh);
+      document.removeEventListener("visibilitychange", refresh);
+      if (timer) clearInterval(timer);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user, tab]);
+
   function signOut() {
     clearToken();
     router.replace("/login");
@@ -101,8 +118,6 @@ export default function DashboardPage() {
     overview: "Overview",
     profile: "Profile",
     agents: "Agents",
-    grants: "Authorisations",
-    signins: "Sign-ins",
     audit: "Activity",
   };
 
@@ -114,7 +129,7 @@ export default function DashboardPage() {
         email={user.email}
         onSignOut={signOut}
         onSignOutEverywhere={signOutEverywhere}
-        badges={{ profile: notices, signins: siteNotices }}
+        badges={{ profile: notices, audit: siteNotices }}
       />
 
       <div className="flex-1 overflow-y-auto">
@@ -122,17 +137,17 @@ export default function DashboardPage() {
           <h2 className="text-sm font-medium text-slate-400">{TITLES[tab]}</h2>
         </header>
 
-        <main className="mx-auto max-w-4xl px-4 py-6 sm:px-8 sm:py-8">
+        <main className="w-full px-4 py-6 sm:px-8 sm:py-8">
           {loading ? (
             <DashboardSkeleton />
           ) : (
             <div key={tab} className="animate-fade-in">
               {tab === "overview" && <OverviewPanel user={user} agents={agents} grants={grants} logs={logs} />}
               {tab === "profile" && <ProfilePanel accountEmail={user.email} onNoticesChanged={refreshNotices} />}
-              {tab === "agents" && <AgentsPanel agents={agents} onChange={refreshAll} />}
-              {tab === "grants" && <GrantsPanel agents={agents} grants={grants} onChange={refreshAll} />}
-              {tab === "signins" && <SignInsPanel onSitesChanged={refreshNotices} />}
-              {tab === "audit" && <AuditPanel logs={logs} />}
+              {tab === "agents" && <AgentsPanel agents={agents} grants={grants} onChange={refreshAll} />}
+              {tab === "audit" && (
+                <ActivityPanel logs={logs} pendingSites={siteNotices} onSitesChanged={refreshNotices} />
+              )}
             </div>
           )}
         </main>

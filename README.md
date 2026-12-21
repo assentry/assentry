@@ -24,6 +24,14 @@ See `scripts/test-oauth-flow.mjs` for a script that plays the real MCP client ro
 
 ## Quickstart
 
+With Docker running, one command starts the database, the API and the website on your computer:
+
+```bash
+npm run local   # website http://localhost:3000, API http://localhost:4000; Ctrl+C stops it
+```
+
+Verification codes are printed in that terminal instead of being emailed. Or step by step:
+
 ```bash
 npm install
 docker compose up -d postgres   # Postgres on localhost:55432 (5432 was already taken locally)

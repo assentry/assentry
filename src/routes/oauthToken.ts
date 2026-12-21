@@ -4,6 +4,7 @@ import { prisma } from "../lib/prisma";
 import { verifyPkce } from "../lib/oauth";
 import { generateSecret, hashSecret } from "../lib/secrets";
 import { hashCode } from "../lib/security";
+import { connectedPlatforms } from "./oauthAuthorize";
 
 export const oauthTokenRouter = Router();
 
@@ -75,6 +76,16 @@ oauthTokenRouter.post("/token", async (req, res) => {
 
   if (!verifyPkce(code_verifier, authCode.codeChallenge, authCode.codeChallengeMethod)) {
     return res.status(400).json({ error: "invalid_grant", error_description: "PKCE verification failed" });
+  }
+
+  // Checked again here, so two connects of the same AI started together
+  // can't both finish: the second is refused.
+  const pending = await prisma.agent.findUnique({ where: { id: authCode.agentId }, select: { platform: true } });
+  if (pending && (await connectedPlatforms(authCode.userId)).has(pending.platform)) {
+    return res.status(400).json({
+      error: "invalid_grant",
+      error_description: "this AI is already connected to the person's Assentry account; they must disconnect it first",
+    });
   }
 
   const tokens = newTokens();

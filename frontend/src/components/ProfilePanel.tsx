@@ -1,7 +1,8 @@
 "use client";
 
-import { Bot, Download, FileUp, Plus, Trash2 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { getCountries, getCountryCallingCode, isSupportedCountry, parsePhoneNumberFromString, type CountryCode, type PhoneNumber } from "libphonenumber-js";
+import { Bot, ChevronDown, Download, FileUp, Plus, Trash2 } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, API_BASE_URL, getToken } from "../lib/api";
 import {
   countryList,
@@ -34,7 +35,7 @@ interface RequestNotice {
   type: FieldType;
   required: boolean;
   site: Site;
-  action: "fill" | "share";
+  action: "fill" | "share" | "approve";
 }
 
 interface ProfileData {
@@ -49,7 +50,7 @@ interface ProfileData {
 
 const enc = encodeURIComponent;
 
-export function ProfilePanel({ accountEmail, onNoticesChanged }: { accountEmail: string; onNoticesChanged?: () => void }) {
+export function ProfilePanel({ onNoticesChanged }: { accountEmail?: string; onNoticesChanged?: () => void }) {
   const [data, setData] = useState<ProfileData | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -69,7 +70,6 @@ export function ProfilePanel({ accountEmail, onNoticesChanged }: { accountEmail:
   if (error) return <p className="text-sm text-rose-300">{error}</p>;
   if (!data) return <div className="h-64 animate-pulse rounded-2xl bg-white/5" />;
 
-  const groups = Array.from(new Set(data.standard.map((f) => f.group ?? "Other")));
   const suggestions = Object.entries(data.values).filter(([, e]) => e.status === "suggested");
 
   return (
@@ -92,7 +92,7 @@ export function ProfilePanel({ accountEmail, onNoticesChanged }: { accountEmail:
             {suggestions.map(([key]) => (
               <li key={key} className="text-sm text-slate-200">
                 <Bot className="mr-1.5 inline h-4 w-4" />
-                Your agent suggested a value for <b>{labelFor(data, key)}</b>. Check it below and confirm.
+                Your agent suggested a value for <b>{labelFor(data, key)}</b>. Check it below, set it to Approved and save.
               </li>
             ))}
             {data.requests.map((r) => (
@@ -102,67 +102,48 @@ export function ProfilePanel({ accountEmail, onNoticesChanged }: { accountEmail:
         </Card>
       )}
 
-      {groups.map((group) => (
-        <Card key={group}>
-          <h2 className="mb-4 text-sm font-semibold uppercase tracking-wider text-slate-300">{group}</h2>
-          <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
-            {data.standard
-              .filter((f) => (f.group ?? "Other") === group)
-              .map((f) =>
-                f.key === "email" ? (
-                  <div key={f.key} className="space-y-2">
-                    <FieldEditor
-                      field={f}
-                      entry={data.values[f.key]}
-                      initial={!data.values.email ? accountEmail : undefined}
-                      onChanged={load}
-                    />
-                    {data.emailVerification && <EmailVerifier status={data.emailVerification} onChanged={load} />}
-                  </div>
-                ) : (
-                  <FieldEditor key={f.key} field={f} entry={data.values[f.key]} onChanged={load} />
-                )
-              )}
-          </div>
-        </Card>
-      ))}
+      <Card>
+        <h2 className="mb-1 text-sm font-semibold uppercase tracking-wider text-slate-300">Your data</h2>
+        <p className="mb-4 text-sm text-slate-400">
+          This is the data sites can ask for. Declare what you&apos;re happy to share, and update or delete it any time. A
+          site only receives the data it asked for, and only if you allow it.
+        </p>
+        <DataTable
+          rows={data.standard.map((f) => ({ field: f, displayKey: f.key }))}
+          values={data.values}
+          emailVerification={data.emailVerification}
+          onChanged={load}
+        />
+      </Card>
 
       {data.siteDetails.length > 0 && (
         <Card>
           <h2 className="mb-1 text-sm font-semibold uppercase tracking-wider text-slate-300">Requested by sites</h2>
-          <p className="mb-4 text-sm text-slate-400">Details a site asked for. Each is only ever shared with the site that asked.</p>
-          <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
-            {data.siteDetails.map((f) => (
-              <FieldEditor
-                key={f.key}
-                field={{ ...f, label: `${f.label} · ${f.site.name}${f.required ? " (required)" : ""}` }}
-                entry={data.values[f.key]}
-                onChanged={load}
-              />
-            ))}
-          </div>
+          <p className="mb-4 text-sm text-slate-400">
+            Data a site asked for that isn&apos;t in the list above. Each is only ever shared with the site that asked.
+          </p>
+          <DataTable
+            rows={data.siteDetails.map((f) => ({
+              field: f,
+              displayKey: f.key.split(":").slice(2).join(":"),
+              site: f.site,
+              required: f.required,
+            }))}
+            values={data.values}
+            onChanged={load}
+          />
         </Card>
       )}
 
       <Card>
-        <h2 className="mb-1 text-sm font-semibold uppercase tracking-wider text-slate-300">Your own details</h2>
+        <h2 className="mb-1 text-sm font-semibold uppercase tracking-wider text-slate-300">Your own data</h2>
         <p className="mb-4 text-sm text-slate-400">Anything else about you. These are for you; sites don&apos;t receive them.</p>
-        {data.custom.length > 0 && (
-          <div className="mb-5 grid grid-cols-1 gap-5 sm:grid-cols-2">
-            {data.custom.map((f) => (
-              <FieldEditor
-                key={f.key}
-                field={f}
-                entry={data.values[f.key]}
-                onChanged={load}
-                onRemoveField={async () => {
-                  await api.del(`/me/fields/${enc(f.key)}`);
-                  await load();
-                }}
-              />
-            ))}
-          </div>
-        )}
+        <DataTable
+          rows={data.custom.map((f) => ({ field: f, displayKey: f.key.replace(/^my:/, ""), removable: true }))}
+          values={data.values}
+          onChanged={load}
+          removableColumn
+        />
         <AddDetail onAdded={load} />
       </Card>
 
@@ -198,10 +179,10 @@ function labelFor(data: ProfileData, key: string): string {
 
 function RequestRow({ request, onChanged }: { request: RequestNotice; onChanged: () => Promise<void> }) {
   const [busy, setBusy] = useState(false);
-  async function act(path: string) {
+  async function act(path: string, body?: unknown) {
     setBusy(true);
     try {
-      await api.post(path);
+      await api.post(path, body);
       await onChanged();
     } finally {
       setBusy(false);
@@ -219,10 +200,17 @@ function RequestRow({ request, onChanged }: { request: RequestNotice; onChanged:
         <span className="block text-xs text-slate-400">
           {request.action === "share"
             ? "You've filled this in, but your permission doesn't include it. Share it with this site?"
-            : "Fill it in below; doing so shares it with this site."}
+            : request.action === "approve"
+              ? "You've filled this in but marked it Not approved, so no site gets it. Approve it to share it with sites that ask?"
+              : "Fill it in below and set it to Approved to share it with this site."}
         </span>
       </span>
       <span className="flex gap-2">
+        {request.action === "approve" && (
+          <Button onClick={() => act(`/me/profile/values/${enc(request.key)}/approval`, { approved: true })} disabled={busy}>
+            Approve
+          </Button>
+        )}
         {request.action === "share" && (
           <Button onClick={() => act(`/me/requests/${request.id}/share`)} disabled={busy}>
             Share with {request.site.name}
@@ -327,32 +315,260 @@ function EmailVerifier({ status, onChanged }: { status: { email: string; verifie
   );
 }
 
-function FieldEditor({
-  field,
-  entry,
-  initial,
-  onChanged,
-  onRemoveField,
-}: {
+// ---- The data form ----
+// Laid out exactly like the developer's "Required data" table, but here the
+// person declares a value for each row and approves (or not) sharing it.
+
+interface TableRow {
   field: FieldDescription;
-  entry?: Entry;
-  initial?: unknown;
+  displayKey: string;
+  site?: Site;
+  required?: boolean;
+  removable?: boolean;
+}
+
+/** Unsaved changes to one row: a new value (undefined = delete it) and/or approval. */
+interface RowEdit {
+  value?: unknown;
+  valueEdited?: boolean;
+  approved?: boolean;
+}
+
+function isEmpty(v: unknown): boolean {
+  if (v === undefined || v === null || v === "") return true;
+  if (typeof v === "object" && !Array.isArray(v)) return Object.values(v as object).every((x) => x === undefined || x === "");
+  return false;
+}
+
+const same = (a: unknown, b: unknown) => JSON.stringify(isEmpty(a) ? null : a) === JSON.stringify(isEmpty(b) ? null : b);
+
+function DataTable({
+  rows,
+  values,
+  emailVerification,
+  onChanged,
+  removableColumn = false,
+}: {
+  rows: TableRow[];
+  values: Record<string, Entry>;
+  emailVerification?: { email: string; verified: boolean } | null;
   onChanged: () => Promise<void>;
-  onRemoveField?: () => Promise<void>;
+  removableColumn?: boolean;
 }) {
-  const saved = entry?.value;
-  const [draft, setDraft] = useState<unknown>(saved ?? initial ?? emptyFor(field.type));
+  const [edits, setEdits] = useState<Record<string, RowEdit>>({});
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
+  // Column widths shared by the header and every row, from small screens up.
+  const grid = removableColumn
+    ? "sm:grid-cols-[minmax(8rem,1fr)_minmax(0,2fr)_auto_4rem]"
+    : "sm:grid-cols-[minmax(8rem,1fr)_minmax(0,2fr)_auto]";
+
+  const edit = (key: string, patch: RowEdit) => {
+    setNote(null);
+    setEdits((e) => ({ ...e, [key]: { ...e[key], ...patch } }));
+  };
+
+  function current(row: TableRow) {
+    const key = row.field.key;
+    const entry = values[key];
+    const e = edits[key] ?? {};
+    const value = e.valueEdited ? e.value : entry?.value;
+    // New data starts Not approved: nothing is shared until the person approves it.
+    const savedApproved = entry ? entry.status === "confirmed" : false;
+    const approved = e.approved ?? savedApproved;
+    return { entry, value, approved, savedApproved };
+  }
+
+  type Op = { key: string; run: () => Promise<unknown> };
+  const ops: Op[] = rows.flatMap((row): Op[] => {
+    const key = row.field.key;
+    if (row.field.type === "file") {
+      const { entry, approved, savedApproved } = current(row);
+      return entry && approved !== savedApproved
+        ? [{ key, run: () => api.post(`/me/profile/values/${enc(key)}/approval`, { approved }) }]
+        : [];
+    }
+    const { entry, value, approved, savedApproved } = current(row);
+    const valueChanged = !same(value, entry?.value);
+    if (valueChanged && isEmpty(value)) {
+      return entry ? [{ key, run: () => api.del(`/me/profile/values/${enc(key)}`) }] : [];
+    }
+    if (valueChanged) return [{ key, run: () => api.put(`/me/profile/values/${enc(key)}`, { value, approved }) }];
+    if (entry && approved !== savedApproved) {
+      return [{ key, run: () => api.post(`/me/profile/values/${enc(key)}/approval`, { approved }) }];
+    }
+    return [];
+  });
+
+  async function save() {
+    setBusy(true);
+    setNote(null);
+    const failed: Record<string, string> = {};
+    for (const op of ops) {
+      try {
+        await op.run();
+      } catch (err) {
+        failed[op.key] = err instanceof Error ? err.message : "Couldn't save.";
+      }
+    }
+    // Keep only the rows that failed, so they can be fixed and saved again.
+    setEdits((e) => Object.fromEntries(Object.entries(e).filter(([k]) => k in failed)));
+    setErrors(failed);
+    const n = Object.keys(failed).length;
+    setNote(n ? { ok: false, text: `${n} couldn't be saved. See the rows marked in red.` } : { ok: true, text: "Saved" });
+    await onChanged();
+    setBusy(false);
+  }
+
+  return (
+    <div>
+      {/* A table on wider screens; on phones each row stacks into a card. */}
+      <div className="overflow-hidden rounded-xl border border-white/10 text-sm">
+        <div
+          className={`hidden gap-4 bg-white/5 px-3 py-2.5 text-xs font-medium uppercase tracking-wider text-slate-400 sm:grid ${grid}`}
+        >
+          <span>Data</span>
+          <span>Your data</span>
+          <span className="text-right">Sharing</span>
+          {removableColumn && <span className="sr-only">Remove</span>}
+        </div>
+        <div className="divide-y divide-white/5">
+          {rows.length === 0 && <p className="px-3 py-4 text-center text-xs text-slate-500">None yet.</p>}
+          {rows.map((row) => {
+            const { field } = row;
+            const { entry, value, approved } = current(row);
+            const declared = !isEmpty(value) || (field.type === "file" && !!entry);
+            const suggested = entry?.status === "suggested";
+            const id = `field-${field.key.replace(/[^a-z0-9]/gi, "-")}`;
+            const isEmail = field.key === "email";
+            return (
+              <div key={field.key} className={`grid gap-2 px-3 py-3 sm:items-start sm:gap-4 ${grid} ${declared ? "bg-white/[0.03]" : ""}`}>
+                <div className="sm:pt-2">
+                  <label htmlFor={id} className={`font-medium sm:font-normal ${declared ? "text-white" : "text-slate-300"}`}>
+                    {field.label}
+                  </label>
+                  {row.site && (
+                    <span className="mt-0.5 block text-xs text-slate-500">
+                      {row.site.name}
+                      {row.required ? " · required" : ""}
+                    </span>
+                  )}
+                  {suggested && (
+                    <span className="mt-0.5 flex items-center gap-1 text-xs text-neutral-200">
+                      <Bot className="h-3 w-3" /> Suggested by your agent
+                    </span>
+                  )}
+                  {entry?.source === "agent" && !suggested && (
+                    <span className="mt-0.5 block text-xs text-slate-500">from your agent</span>
+                  )}
+                  {isEmail && entry && emailVerification && (
+                    <span className="mt-1 block">
+                      <Badge tone={emailVerification.verified ? "success" : "warning"}>
+                        {emailVerification.verified ? "Verified" : "Not verified"}
+                      </Badge>
+                    </span>
+                  )}
+                </div>
+                <div className="min-w-0">
+                  {field.type === "file" ? (
+                    <FileCell field={field} value={entry?.value as FileValue | undefined} onChanged={onChanged} />
+                  ) : (
+                    <div className="flex items-start gap-1">
+                      <div className="min-w-0 flex-1">
+                        <ValueInput
+                          id={id}
+                          field={field}
+                          value={value}
+                          onChange={(v) => edit(field.key, { value: v, valueEdited: true })}
+                        />
+                      </div>
+                      {declared && (
+                        <button
+                          type="button"
+                          onClick={() => edit(field.key, { value: undefined, valueEdited: true })}
+                          aria-label={`Delete ${field.label}`}
+                          title="Delete"
+                          className="shrink-0 rounded-md p-2.5 text-slate-500 hover:bg-white/5 hover:text-rose-300"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      )}
+                    </div>
+                  )}
+                  {errors[field.key] && <p className="mt-1 text-xs text-rose-300">{errors[field.key]}</p>}
+                </div>
+                <div className="flex items-center justify-between gap-3 sm:justify-end sm:pt-1">
+                  <span className="text-xs text-slate-500 sm:hidden">Sharing</span>
+                  <ApprovalToggle value={approved} onChange={(v) => edit(field.key, { approved: v })} />
+                </div>
+                {removableColumn && (
+                  <div className="text-right sm:pt-1.5">
+                    {row.removable && (
+                      <button
+                        type="button"
+                        className="py-1.5 text-xs text-slate-500 hover:text-rose-300"
+                        onClick={async () => {
+                          await api.del(`/me/fields/${enc(field.key)}`);
+                          await onChanged();
+                        }}
+                      >
+                        Remove
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      </div>
+
+      {rows.length > 0 && (
+        <div className="mt-3 flex flex-wrap items-center gap-3">
+          <Button type="button" variant="success" onClick={save} disabled={busy || ops.length === 0}>
+            {busy ? "Saving…" : "Save your data"}
+          </Button>
+          {ops.length > 0 && !busy && (
+            <button type="button" onClick={() => (setEdits({}), setErrors({}), setNote(null))} className="text-xs text-slate-400 hover:text-white">
+              Discard changes
+            </button>
+          )}
+          {note && <span className={`text-xs ${note.ok ? "text-neutral-300" : "text-rose-400"}`}>{note.text}</span>}
+        </div>
+      )}
+
+      {emailVerification && !emailVerification.verified && rows.some((r) => r.field.key === "email") && (
+        <div className="mt-4">
+          <EmailVerifier status={emailVerification} onChanged={onChanged} />
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Approved: sites the person allows may receive it. Not approved: kept here, never shared. */
+function ApprovalToggle({ value, onChange }: { value: boolean; onChange: (v: boolean) => void }) {
+  return (
+    <span className="inline-flex overflow-hidden rounded-md border border-white/15 text-xs">
+      {[false, true].map((v) => (
+        <button
+          key={String(v)}
+          type="button"
+          onClick={() => onChange(v)}
+          className={`whitespace-nowrap px-3 py-2 sm:px-2 sm:py-1 ${value === v ? "bg-white text-black" : "text-slate-400 hover:text-white"}`}
+        >
+          {v ? "Approved" : "Not approved"}
+        </button>
+      ))}
+    </span>
+  );
+}
+
+/** Files upload straight away (they can't wait in a form). */
+function FileCell({ field, value, onChanged }: { field: FieldDescription; value?: FileValue; onChanged: () => Promise<void> }) {
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState<{ ok: boolean; text: string } | null>(null);
-
-  useEffect(() => {
-    setDraft(entry?.value ?? initial ?? emptyFor(field.type));
-  }, [entry?.value, entry?.updatedAt, initial, field.type]);
-
-  const dirty = JSON.stringify(draft) !== JSON.stringify(saved ?? emptyFor(field.type));
-  const suggested = entry?.status === "suggested";
-  const id = `field-${field.key.replace(/[^a-z0-9]/gi, "-")}`;
-  const wide = field.type === "address" || field.type === "long_text" || field.type === "file";
 
   async function run(fn: () => Promise<unknown>, done: string) {
     setBusy(true);
@@ -368,83 +584,113 @@ function FieldEditor({
     }
   }
 
-  const save = () => run(() => api.put(`/me/profile/values/${enc(field.key)}`, { value: draft }), "Saved.");
-  const clear = () => run(() => api.del(`/me/profile/values/${enc(field.key)}`), "Removed.");
-  const confirm = () =>
-    run(async () => {
-      if (dirty) await api.put(`/me/profile/values/${enc(field.key)}`, { value: draft });
-      else await api.post(`/me/profile/values/${enc(field.key)}/confirm`);
-    }, "Confirmed.");
-
   return (
-    <div className={`${wide ? "sm:col-span-2" : ""} ${suggested ? "rounded-lg ring-1 ring-white/30 p-3" : ""}`}>
-      <div className="flex items-center justify-between gap-2">
-        <Label htmlFor={id}>{field.label}</Label>
-        <span className="flex items-center gap-2">
-          {entry?.source === "agent" && !suggested && <span className="text-xs text-slate-500">from your agent</span>}
-          {onRemoveField && (
-            <button
-              type="button"
-              aria-label={`Remove ${field.label}`}
-              onClick={() => run(onRemoveField, "Removed.")}
-              className="text-slate-500 hover:text-rose-300"
-            >
-              <Trash2 className="h-3.5 w-3.5" />
-            </button>
-          )}
-        </span>
-      </div>
-      {suggested && (
-        <p className="mb-2 flex items-center gap-1.5 text-xs text-neutral-200">
-          <Bot className="h-3.5 w-3.5" /> Suggested by your agent. Not shared until you confirm.
-        </p>
-      )}
-
-      {field.type === "file" ? (
-        <FileInput field={field} value={saved as FileValue | undefined} busy={busy} run={run} />
-      ) : (
-        <ValueInput id={id} field={field} value={draft} onChange={setDraft} />
-      )}
-
-      {field.type !== "file" && (
-        <div className="mt-2 flex flex-wrap items-center gap-2">
-          {suggested ? (
-            <>
-              <Button onClick={confirm} disabled={busy}>
-                Confirm
-              </Button>
-              <Button variant="ghost" onClick={clear} disabled={busy}>
-                Discard
-              </Button>
-            </>
-          ) : (
-            <>
-              {(dirty || (initial !== undefined && saved === undefined)) && (
-                <Button variant="secondary" onClick={save} disabled={busy}>
-                  {busy ? "Saving…" : "Save"}
-                </Button>
-              )}
-              {saved !== undefined && !dirty && (
-                <button type="button" onClick={clear} disabled={busy} className="text-xs text-slate-500 hover:text-rose-300">
-                  Remove
-                </button>
-              )}
-            </>
-          )}
-          {status && <span className={`text-xs ${status.ok ? "text-slate-300" : "text-rose-300"}`}>{status.text}</span>}
-        </div>
-      )}
-      {field.type === "file" && status && (
-        <p className={`mt-1 text-xs ${status.ok ? "text-slate-300" : "text-rose-300"}`}>{status.text}</p>
-      )}
+    <div>
+      <FileInput field={field} value={value} busy={busy} run={run} />
+      {status && <p className={`mt-1 text-xs ${status.ok ? "text-slate-300" : "text-rose-300"}`}>{status.text}</p>}
     </div>
   );
 }
 
-function emptyFor(type: FieldType): unknown {
-  if (type === "address") return {};
-  if (type === "boolean") return undefined;
-  return undefined;
+/** A country's flag, drawn from its two-letter code. */
+function flag(code: string): string {
+  return String.fromCodePoint(...[...code.toUpperCase()].map((c) => 0x1f1a5 + c.charCodeAt(0)));
+}
+
+/** The visitor's own country, as a starting point for a new phone number. */
+function homeCountry(): CountryCode {
+  try {
+    const region = new Intl.Locale(navigator.language).maximize().region;
+    if (region && isSupportedCountry(region)) return region as CountryCode;
+  } catch {}
+  return "GB";
+}
+
+// For dialling codes shared by several countries, the one to show when a
+// number alone doesn't say which (e.g. +1 is the US, +44 the UK).
+const MAIN_COUNTRY: Record<string, CountryCode> = { "1": "US", "7": "RU", "44": "GB", "47": "NO", "61": "AU", "262": "RE", "290": "SH", "358": "FI", "590": "GP", "599": "CW" };
+
+/** The country a saved number belongs to, from its dialling code when it can't be told exactly. */
+function countryOf(p: PhoneNumber): CountryCode {
+  if (p.country) return p.country;
+  const code = p.countryCallingCode;
+  return MAIN_COUNTRY[code] ?? getCountries().find((c) => getCountryCallingCode(c) === code) ?? homeCountry();
+}
+
+/**
+ * A phone number as a country (flag and dialling code) plus the number itself.
+ * The value is always the full international number, e.g. +447700900123.
+ */
+function PhoneInput({ id, value, onChange }: { id: string; value: string; onChange: (v: unknown) => void }) {
+  const countries = useMemo(
+    () => countryList().filter(([code]) => isSupportedCountry(code)) as [CountryCode, string][],
+    []
+  );
+  const parsed = value ? parsePhoneNumberFromString(value) : undefined;
+  const [country, setCountry] = useState<CountryCode>(() => (parsed ? countryOf(parsed) : homeCountry()));
+  const [local, setLocal] = useState(() => (parsed ? parsed.formatNational() : value.replace(/^\+\d+\s*/, "")));
+  const lastSent = useRef(value);
+
+  // Reload when the saved value changes from outside (saved, discarded, deleted).
+  useEffect(() => {
+    if (value === lastSent.current) return;
+    lastSent.current = value;
+    const p = value ? parsePhoneNumberFromString(value) : undefined;
+    if (p) setCountry(countryOf(p));
+    setLocal(p ? p.formatNational() : "");
+  }, [value]);
+
+  function send(nextCountry: CountryCode, nextLocal: string) {
+    const digits = nextLocal.replace(/[^\d]/g, "");
+    let full: string | undefined;
+    if (digits) {
+      full = parsePhoneNumberFromString(nextLocal, nextCountry)?.number ?? `+${getCountryCallingCode(nextCountry)}${digits}`;
+    }
+    lastSent.current = full ?? "";
+    onChange(full);
+  }
+
+  return (
+    <div className="flex gap-2">
+      <div className="relative shrink-0">
+        <div
+          aria-hidden
+          className="pointer-events-none flex h-full items-center gap-1.5 rounded-lg border border-white/15 bg-white/5 px-2.5 text-sm text-slate-100"
+        >
+          <span className="text-base leading-none">{flag(country)}</span>
+          <span>+{getCountryCallingCode(country)}</span>
+          <ChevronDown className="h-3.5 w-3.5 text-slate-500" />
+        </div>
+        <select
+          aria-label="Country code"
+          value={country}
+          onChange={(e) => {
+            const next = e.target.value as CountryCode;
+            setCountry(next);
+            send(next, local);
+          }}
+          className="absolute inset-0 cursor-pointer opacity-0"
+        >
+          {countries.map(([code, name]) => (
+            <option key={code} value={code}>
+              {flag(code)} {name} +{getCountryCallingCode(code)}
+            </option>
+          ))}
+        </select>
+      </div>
+      <Input
+        id={id}
+        type="tel"
+        autoComplete="tel-national"
+        placeholder="Phone number"
+        value={local}
+        onChange={(e) => {
+          setLocal(e.target.value);
+          send(country, e.target.value);
+        }}
+      />
+    </div>
+  );
 }
 
 const inputClass =
@@ -454,17 +700,21 @@ function ValueInput({
   id,
   field,
   value,
+  placeholder: hint,
   onChange,
 }: {
   id: string;
   field: FieldDescription;
   value: unknown;
+  placeholder?: string;
   onChange: (v: unknown) => void;
 }) {
   const countries = useMemo(() => (field.type === "country" || field.type === "address" ? countryList() : []), [field.type]);
   const text = value === undefined || value === null ? "" : String(value);
 
   switch (field.type) {
+    case "phone":
+      return <PhoneInput id={id} value={text} onChange={onChange} />;
     case "long_text":
       return <textarea id={id} rows={4} className={inputClass} value={text} onChange={(e) => onChange(e.target.value)} />;
     case "boolean":
@@ -541,7 +791,7 @@ function ValueInput({
           id={id}
           type={inputType[field.type] ?? "text"}
           step={field.type === "decimal" ? "any" : field.type === "integer" ? "1" : undefined}
-          placeholder={placeholder[field.type]}
+          placeholder={hint ?? placeholder[field.type]}
           value={text}
           onChange={(e) => {
             const v = e.target.value;
@@ -680,7 +930,7 @@ function AddDetail({ onAdded }: { onAdded: () => Promise<void> }) {
   }
 
   return (
-    <form onSubmit={add} className="flex flex-col gap-3 border-t border-white/5 pt-4 sm:flex-row sm:items-end">
+    <form onSubmit={add} className="mt-4 flex flex-col gap-3 border-t border-white/5 pt-4 sm:flex-row sm:items-end">
       <div className="flex-1">
         <Label htmlFor="new-detail-label">Add a detail</Label>
         <Input id="new-detail-label" value={label} onChange={(e) => setLabel(e.target.value)} placeholder="e.g. Driving licence category" required />

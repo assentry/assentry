@@ -1,17 +1,15 @@
 "use client";
 
-import { Activity, Bot, LayoutGrid, LogIn, LogOut, Menu, ShieldCheck, UserRound, X } from "lucide-react";
+import { Activity, Bot, LayoutGrid, LogOut, Menu, UserRound, X } from "lucide-react";
 import { useState } from "react";
 import { Logo } from "./Logo";
 
-export type Tab = "overview" | "profile" | "agents" | "grants" | "signins" | "audit";
+export type Tab = "overview" | "profile" | "agents" | "audit";
 
 const NAV: { id: Tab; label: string; icon: typeof LayoutGrid }[] = [
   { id: "overview", label: "Overview", icon: LayoutGrid },
   { id: "profile", label: "Profile", icon: UserRound },
   { id: "agents", label: "Agents", icon: Bot },
-  { id: "grants", label: "Authorisations", icon: ShieldCheck },
-  { id: "signins", label: "Sign-ins", icon: LogIn },
   { id: "audit", label: "Activity", icon: Activity },
 ];
 
@@ -41,7 +39,7 @@ export function Sidebar({
     <>
       <div>
         <div className="mb-8 flex items-center justify-between px-2">
-          <Logo />
+          <Logo onClick={() => selectTab("overview")} label="Assentry: go to Overview" />
           <button
             onClick={() => setMobileOpen(false)}
             className="rounded-md p-1 text-slate-400 hover:bg-white/5 hover:text-slate-200 lg:hidden"
@@ -101,7 +99,7 @@ export function Sidebar({
     <>
       {/* Mobile top bar */}
       <header className="flex items-center justify-between border-b border-white/10 bg-navy-900 px-4 py-3 lg:hidden">
-        <Logo />
+        <Logo onClick={() => selectTab("overview")} label="Assentry: go to Overview" />
         <button
           onClick={() => setMobileOpen(true)}
           className="rounded-md p-1.5 text-slate-400 hover:bg-white/5"

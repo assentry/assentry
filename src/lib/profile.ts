@@ -78,7 +78,7 @@ export async function setValue(
   userId: string,
   key: string,
   raw: unknown,
-  opts: { source: "person" | "agent"; agentId?: string } = { source: "person" }
+  opts: { source: "person" | "agent"; agentId?: string; approved?: boolean } = { source: "person" }
 ): Promise<SetValueResult> {
   const def = await fieldDefFor(userId, key);
   if (!def) return { ok: false, error: "unknown detail", status: 404 };
@@ -91,13 +91,19 @@ export async function setValue(
 
   const existing = await prisma.profileValue.findUnique({ where: { userId_key: { userId, key } } });
   const wasMissing = existing?.status !== "confirmed";
-  let status = "confirmed";
+  // The person's own values are "confirmed" (approved: sites may receive it)
+  // or "held" (not approved: kept, never shared). New values start not
+  // approved; editing keeps the current approval unless they set it.
+  let status: string;
   if (opts.source === "agent") {
-    if (!wasMissing) {
+    if (existing && existing.status !== "suggested") {
       return { ok: false, error: "the person has already filled this in", status: 409 };
     }
     const user = await prisma.user.findUnique({ where: { id: userId }, select: { agentAutoFill: true } });
     status = user?.agentAutoFill ? "confirmed" : "suggested";
+  } else {
+    const approved = opts.approved ?? (existing ? existing.status !== "held" : false);
+    status = approved ? "confirmed" : "held";
   }
 
   await prisma.profileValue.upsert({

@@ -33,7 +33,7 @@ export async function listOpenRequests(agentId: string) {
       type: def.type,
       ...(def.options?.length ? { options: def.options } : {}),
       required: r.required,
-      status: value?.status === "confirmed" ? "filled in, waiting for the person to allow sharing" : value?.status === "suggested" ? "suggestion waiting for the person" : "not filled in",
+      status: value?.status === "confirmed" ? "filled in, waiting for the person to allow sharing" : value?.status === "suggested" ? "suggestion waiting for the person" : value?.status === "held" ? "filled in, but the person hasn't approved sharing it" : "not filled in",
     });
   }
   return out;

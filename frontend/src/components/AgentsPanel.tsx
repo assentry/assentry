@@ -1,10 +1,11 @@
 "use client";
 
-import { Bot, Check, Copy, ExternalLink } from "lucide-react";
+import { Bot, Check, ChevronRight, Copy, ExternalLink } from "lucide-react";
 import { useMemo, useState } from "react";
 import { api, API_BASE_URL } from "../lib/api";
-import type { Agent, Platform } from "../lib/types";
-import { Badge, Button, Card, EmptyState, Select } from "./ui";
+import type { Agent, Grant, Platform } from "../lib/types";
+import { AgentDetail, DeleteAgentButton } from "./AgentDetail";
+import { Badge, Button, Card, EmptyState, Label, Select } from "./ui";
 
 const PLATFORM_LABELS: Record<Platform, string> = {
   claude: "Claude",
@@ -57,10 +58,19 @@ const CONNECT_PROVIDERS: Record<
   },
 };
 
-export function AgentsPanel({ agents, onChange }: { agents: Agent[]; onChange: () => void }) {
+export function AgentsPanel({ agents, grants, onChange }: { agents: Agent[]; grants: Grant[]; onChange: () => void }) {
   const [copied, setCopied] = useState(false);
-  const [provider, setProvider] = useState<ConnectProvider>("claude");
-  const config = useMemo(() => CONNECT_PROVIDERS[provider], [provider]);
+  const [openId, setOpenId] = useState<string | null>(null);
+  // Each AI can be connected once ("Other" covers many AIs, so it's never taken).
+  const connected = useMemo(
+    () => new Set(agents.filter((a) => !a.revokedAt && a.platform !== "other").map((a) => a.platform as string)),
+    [agents]
+  );
+  const providers = Object.keys(CONNECT_PROVIDERS) as ConnectProvider[];
+  const [chosen, setProvider] = useState<ConnectProvider | null>(null);
+  const provider = chosen ?? providers.find((p) => !connected.has(p)) ?? "other";
+  const config = CONNECT_PROVIDERS[provider];
+  const taken = connected.has(provider);
 
   function copyUrl() {
     navigator.clipboard.writeText(MCP_URL);
@@ -73,27 +83,48 @@ export function AgentsPanel({ agents, onChange }: { agents: Agent[]; onChange: (
     onChange();
   }
 
+  function permissionCount(agentId: string): string {
+    const n = grants.filter((g) => g.agentId === agentId && !g.revokedAt && new Date(g.expiresAt) > new Date()).length;
+    return n === 0 ? "no permissions" : n === 1 ? "1 permission" : `${n} permissions`;
+  }
+
+  const open = agents.find((a) => a.id === openId);
+  if (open) return <AgentDetail agent={open} grants={grants} onBack={() => setOpenId(null)} onChange={onChange} />;
+
   return (
     <div className="space-y-6">
       <Card>
         <h2 className="mb-1 text-sm font-semibold text-white">Connect an agent</h2>
         <p className="mb-4 text-sm text-slate-400">
-          {config.connectUrl
-            ? "Choose your AI, then click connect. It opens with everything already filled in. Just review and confirm."
-            : "Choose your AI. This platform doesn't yet support one-click setup, so we'll copy the address for you to paste in."}
+          {taken
+            ? `${config.label} is already connected. Each AI can be connected once; to connect it again, revoke it below first.`
+            : config.connectUrl
+              ? "Choose your AI, then click connect. It opens with everything already filled in. Just review and confirm."
+              : "Choose your AI. This platform doesn't yet support one-click setup, so we'll copy the address for you to paste in."}
         </p>
 
         <div className="mb-4">
-          <Select value={provider} onChange={(e) => setProvider(e.target.value as ConnectProvider)}>
-            {(Object.keys(CONNECT_PROVIDERS) as ConnectProvider[]).map((key) => (
-              <option key={key} value={key}>
+          <Label htmlFor="connect-ai">Your AI</Label>
+          <Select
+            id="connect-ai"
+            value={provider}
+            onChange={(e) => setProvider(e.target.value as ConnectProvider)}
+            className="min-h-[2.75rem]"
+          >
+            {providers.map((key) => (
+              <option key={key} value={key} disabled={connected.has(key)}>
                 {CONNECT_PROVIDERS[key].label}
+                {connected.has(key) ? " (Already connected)" : ""}
               </option>
             ))}
           </Select>
         </div>
 
-        {config.connectUrl ? (
+        {taken ? (
+          <Button type="button" className="w-full" disabled>
+            <Check className="h-3.5 w-3.5" /> Already connected
+          </Button>
+        ) : config.connectUrl ? (
           <Button
             type="button"
             className="w-full"
@@ -127,31 +158,42 @@ export function AgentsPanel({ agents, onChange }: { agents: Agent[]; onChange: (
       </Card>
 
       <Card>
-        <h2 className="mb-4 text-sm font-semibold text-white">Connected agents</h2>
+        <h2 className="mb-1 text-sm font-semibold text-white">Your agents</h2>
+        <p className="mb-3 text-sm text-slate-400">Open an agent to grant it permissions, see what it holds, or revoke it. Revoked agents can be deleted.</p>
         {agents.length === 0 ? (
           <EmptyState>No agents connected yet.</EmptyState>
         ) : (
-          <ul className="divide-y divide-white/10">
+          <ul className="-mx-2 divide-y divide-white/10">
             {agents.map((agent) => (
-              <li key={agent.id} className="flex items-center justify-between gap-3 py-3">
-                <div className="flex min-w-0 items-center gap-3">
+              <li key={agent.id} className="flex items-center justify-between gap-3">
+                <button
+                  type="button"
+                  onClick={() => setOpenId(agent.id)}
+                  className="flex min-h-[3.5rem] min-w-0 flex-1 items-center gap-3 rounded-lg px-2 py-3 text-left hover:bg-white/5"
+                >
                   <div
-                    className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg ${PLATFORM_COLORS[agent.platform]}`}
+                    className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg ${PLATFORM_COLORS[agent.platform]} ${agent.revokedAt ? "opacity-50" : ""}`}
                   >
                     <Bot className="h-4 w-4" strokeWidth={2} />
                   </div>
-                  <div className="min-w-0">
-                    <p className="truncate text-sm font-medium text-slate-100">
+                  <div className="min-w-0 flex-1">
+                    <p className={`truncate text-sm font-medium ${agent.revokedAt ? "text-slate-400" : "text-slate-100"}`}>
                       {agent.label || PLATFORM_LABELS[agent.platform]}
                     </p>
-                    <p className="text-xs text-slate-500">{PLATFORM_LABELS[agent.platform]}</p>
+                    <p className="text-xs text-slate-500">
+                      {PLATFORM_LABELS[agent.platform]}
+                      {agent.revokedAt ? " · revoked" : ` · ${permissionCount(agent.id)}`}
+                    </p>
                   </div>
-                </div>
-                <div className="flex shrink-0 items-center gap-3">
+                  <ChevronRight className="h-4 w-4 shrink-0 text-slate-500" />
+                </button>
+                <div className="hidden shrink-0 items-center gap-3 pr-2 sm:flex">
                   <Badge tone={agent.revokedAt ? "neutral" : "success"}>
                     {agent.revokedAt ? "Revoked" : "Active"}
                   </Badge>
-                  {!agent.revokedAt && (
+                  {agent.revokedAt ? (
+                    <DeleteAgentButton agent={agent} onDeleted={onChange} label="Delete" />
+                  ) : (
                     <Button variant="danger" onClick={() => revoke(agent.id)}>
                       Revoke
                     </Button>

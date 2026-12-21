@@ -3,6 +3,16 @@
 import { Check, ChevronDown, Plus, X } from "lucide-react";
 import type { ButtonHTMLAttributes, InputHTMLAttributes, ReactNode, SelectHTMLAttributes } from "react";
 import { useEffect, useRef, useState } from "react";
+import { TYPE_LABELS, type FieldType } from "../lib/profileFields";
+
+/** A data type, drawn the same in the developer console and the person's profile. */
+export function TypeChip({ type }: { type: FieldType }) {
+  return (
+    <span className="inline-flex whitespace-nowrap rounded-md border border-white/15 bg-white/5 px-2 py-0.5 text-xs font-medium text-slate-200">
+      {TYPE_LABELS[type]}
+    </span>
+  );
+}
 
 export function Card({ children, className = "" }: { children: ReactNode; className?: string }) {
   return (
@@ -145,7 +155,7 @@ export function MultiSelect({
   }
 
   return (
-    <div ref={containerRef} className="relative">
+    <div ref={containerRef} className="relative" data-dropdown-open={open || undefined}>
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
@@ -174,7 +184,7 @@ export function MultiSelect({
       </button>
 
       {open && (
-        <div className="absolute z-20 mt-1 w-full rounded-lg border border-white/10 bg-navy-900 p-1.5 shadow-xl shadow-black/40">
+        <div className="absolute z-20 mt-1 max-h-[min(20rem,60vh)] w-full overflow-y-auto overscroll-contain rounded-lg border border-white/10 bg-navy-900 p-1.5 shadow-xl shadow-black/40">
           {options.map((option) => {
             const checked = selected.includes(option.value);
             return (

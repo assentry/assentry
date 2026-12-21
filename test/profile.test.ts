@@ -126,3 +126,66 @@ describe("what a site receives", () => {
     expect(row.value).toBe("ada@example.com");
   });
 });
+
+describe("the Approved / Not approved switch", () => {
+  const auth = (token: string) => ({ Authorization: `Bearer ${token}` });
+  const approval = (token: string, key: string, approved: boolean) =>
+    api().post(`/me/profile/values/${key}/approval`).set(auth(token)).send({ approved });
+
+  it("a not approved value is kept but never shared, even after editing; approving shares it", async () => {
+    const dev = await signUpDeveloper();
+    const site = await createSite(dev.token, undefined, [{ key: "name" }]);
+    const { user, agent } = await person(["name"]);
+    await setDetail(user.token, "name", "Ada Lovelace");
+    const { credential } = await signIn(site, agent.id);
+    expect((await profile(site.apiKey, credential, ["name"])).profile).toEqual({ name: "Ada Lovelace" });
+
+    expect((await approval(user.token, "name", false)).status).toBe(200);
+    expect((await profile(site.apiKey, credential, ["name"])).profile).toEqual({});
+
+    // Editing (without touching the switch) keeps it not approved.
+    await api().put("/me/profile/values/name").set(auth(user.token)).send({ value: "Ada King" });
+    expect((await prisma.profileValue.findFirstOrThrow({ where: { userId: user.id, key: "name" } })).status).toBe("held");
+    expect((await profile(site.apiKey, credential, ["name"])).profile).toEqual({});
+
+    expect((await approval(user.token, "name", true)).status).toBe(200);
+    expect((await profile(site.apiKey, credential, ["name"])).profile).toEqual({ name: "Ada King" });
+  });
+
+  it("can be set while saving, and needs a saved value to switch", async () => {
+    const { user } = await person([]);
+    expect((await approval(user.token, "name", true)).status).toBe(404);
+    const res = await api().put("/me/profile/values/name").set(auth(user.token)).send({ value: "Ada", approved: false });
+    expect(res.status).toBe(200);
+    expect((await prisma.profileValue.findFirstOrThrow({ where: { userId: user.id, key: "name" } })).status).toBe("held");
+    expect((await api().post("/me/profile/values/name/approval").set(auth(user.token)).send({})).status).toBe(400);
+  });
+
+  it("an agent can't overwrite a value the person kept as not approved", async () => {
+    const dev = await signUpDeveloper();
+    const site = await createSite(dev.token, undefined, [{ key: "employer" }]);
+    const { user, agent } = await person(["employer"]);
+    await api().put("/me/profile/values/employer").set(auth(user.token)).send({ value: "Mine", approved: false });
+    const { code } = await startCode(site.apiKey);
+    await approveSignIn(agent.id, code, site.domain);
+    await allowPendingSite(site.domain);
+
+    const result = await suggestDetail(agent.id, "employer", "Theirs");
+    expect(result).toEqual({ ok: false, error: "Not saved: the person has already filled this in." });
+    const row = await prisma.profileValue.findFirstOrThrow({ where: { userId: user.id, key: "employer" } });
+    expect(row.value).toBe("Mine");
+    expect(row.status).toBe("held");
+  });
+});
+
+describe("new data starts not approved", () => {
+  it("is kept but not shared until the person approves it", async () => {
+    const dev = await signUpDeveloper();
+    const site = await createSite(dev.token, undefined, [{ key: "name" }]);
+    const { user, agent } = await person(["name"]);
+    await api().put("/me/profile/values/name").set("Authorization", `Bearer ${user.token}`).send({ value: "Ada" });
+    expect((await prisma.profileValue.findFirstOrThrow({ where: { userId: user.id, key: "name" } })).status).toBe("held");
+    const { credential } = await signIn(site, agent.id);
+    expect((await profile(site.apiKey, credential, ["name"])).profile).toEqual({});
+  });
+});

@@ -121,8 +121,9 @@ async function openRequests(userId: string) {
       type: def.type,
       required: r.required,
       site: r.partner,
-      // "fill": nothing entered yet; "share": filled in, just needs the OK to share with this site.
-      action: value?.status === "confirmed" ? "share" : "fill",
+      // "fill": nothing entered yet; "share": filled in, just needs the OK to share with this site;
+      // "approve": filled in but the person hasn't approved sharing it at all.
+      action: value?.status === "confirmed" ? "share" : value?.status === "held" ? "approve" : "fill",
       createdAt: r.createdAt,
     });
   }
@@ -135,12 +136,13 @@ meRouter.get("/notices", async (req: AuthedRequest, res) => {
     prisma.profileValue.count({ where: { userId: req.userId!, status: "suggested" } }),
     prisma.siteApproval.count({ where: { userId: req.userId!, allowedAt: null, declinedAt: null } }),
   ]);
-  // `count` is for the Profile badge; `sites` for the Sign-ins badge.
+  // `count` is for the Profile badge; `sites` for the Activity badge.
   res.json({ requests, suggestions, count: requests.length + suggestions, sites });
 });
 
 meRouter.put("/profile/values/:key", async (req: AuthedRequest, res) => {
-  const result = await setValue(req.userId!, req.params.key, req.body?.value, { source: "person" });
+  const approved = typeof req.body?.approved === "boolean" ? req.body.approved : undefined;
+  const result = await setValue(req.userId!, req.params.key, req.body?.value, { source: "person", approved });
   if (!result.ok) return res.status(result.status ?? 400).json({ error: result.error });
   const value = await prisma.profileValue.findUnique({ where: { userId_key: { userId: req.userId!, key: req.params.key } } });
   res.json({ value: value?.value });
@@ -160,6 +162,24 @@ meRouter.post("/profile/values/:key/confirm", async (req: AuthedRequest, res) =>
   if (updated.count === 0) return res.status(404).json({ error: "no suggestion to confirm" });
   await resolveRequests(req.userId!, req.params.key);
   res.json({ ok: true });
+});
+
+/**
+ * The Approved / Not approved switch. Approved values can be shared with sites
+ * the person allows; not approved ones are kept but never shared. Approving
+ * one is consent for the sites waiting on it, as filling it in would be.
+ */
+meRouter.post("/profile/values/:key/approval", async (req: AuthedRequest, res) => {
+  const parsed = z.object({ approved: z.boolean() }).safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: "say whether it's approved" });
+  const value = await prisma.profileValue.findUnique({ where: { userId_key: { userId: req.userId!, key: req.params.key } } });
+  if (!value) return res.status(404).json({ error: "nothing saved for this detail" });
+  const status = parsed.data.approved ? "confirmed" : "held";
+  if (value.status !== status) {
+    await prisma.profileValue.update({ where: { id: value.id }, data: { status } });
+    if (status === "confirmed") await resolveRequests(req.userId!, req.params.key);
+  }
+  res.json({ approved: parsed.data.approved });
 });
 
 /** "Share" on a request for a detail already filled in: consent for that one site. */
@@ -263,8 +283,10 @@ meRouter.post("/files/:id/complete", async (req: AuthedRequest, res) => {
   const previous = await prisma.profileValue.findUnique({ where: { userId_key: { userId: req.userId!, key: file.fieldKey } } });
   await removeValue(req.userId!, file.fieldKey);
   const value: FileValue = { fileId: file.id, filename: file.filename, contentType: file.contentType, size: file.size, sha256 };
-  await prisma.profileValue.create({ data: { userId: req.userId!, key: file.fieldKey, value: value as object } });
-  if (previous?.status !== "confirmed") await resolveRequests(req.userId!, file.fieldKey);
+  // A new file starts not approved; a replacement keeps the detail's approval.
+  const status = previous?.status === "confirmed" ? "confirmed" : "held";
+  await prisma.profileValue.create({ data: { userId: req.userId!, key: file.fieldKey, value: value as object, status } });
+  if (status === "confirmed" && previous?.status !== "confirmed") await resolveRequests(req.userId!, file.fieldKey);
   res.json({ value });
 });
 

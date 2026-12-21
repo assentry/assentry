@@ -41,7 +41,7 @@ export function OverviewPanel({
           tone="cyan"
         />
         <StatCard
-          label="Active authorisations"
+          label="Active permissions"
           value={activeGrants.length}
           hint={`${grants.length} issued all-time`}
           icon={<ShieldCheck className="h-5 w-5" strokeWidth={2} />}
@@ -59,7 +59,7 @@ export function OverviewPanel({
       <Card>
         <h2 className="mb-4 text-sm font-semibold text-white">Recent activity</h2>
         {recentLogs.length === 0 ? (
-          <EmptyState>Nothing's happened yet. Connect and authorise an agent to get started.</EmptyState>
+          <EmptyState>Nothing's happened yet. Connect an agent, then open it under Agents to grant it permission.</EmptyState>
         ) : (
           <ul className="divide-y divide-white/10">
             {recentLogs.map((log) => (

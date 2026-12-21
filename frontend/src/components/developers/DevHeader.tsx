@@ -24,7 +24,7 @@ export function DevHeader() {
     <header className="sticky top-0 z-40 border-b border-white/5 bg-navy-950/80 backdrop-blur-lg">
       <div className="mx-auto flex max-w-7xl items-center justify-between gap-3 px-4 py-4 sm:px-6">
         <div className="flex items-center gap-3">
-          <Logo />
+          <Logo href="/developers" label="Assentry for developers" />
           <span className="hidden rounded-full border border-white/30 bg-white/10 px-2.5 py-0.5 text-[11px] font-semibold uppercase tracking-wider text-neutral-200 sm:inline-block">
             Developers
           </span>
