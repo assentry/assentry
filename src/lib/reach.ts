@@ -105,7 +105,8 @@ export async function waitingItems(now: Date, userId?: string): Promise<Waiting[
     const agent = live(v.agentId);
     out.push({
       kind: "suggestion",
-      itemId: v.id,
+      // The detail's key: the app confirms or removes a suggestion by key.
+      itemId: v.key,
       ref: `${v.id}:${v.updatedAt.getTime()}`,
       userId: v.userId,
       agentId: agent?.id ?? null,

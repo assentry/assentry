@@ -163,6 +163,19 @@ describe("reaching the person", () => {
     expect(await prisma.nudge.count({ where: { userId: person.id, step: "ring", ref: { startsWith: site.id } } })).toBe(0);
   });
 
+  it("a suggestion is reached about by its detail's key, which the app confirms by", async () => {
+    const { person, phone } = await setup({ ring: true });
+    const agent = await prisma.agent.findFirstOrThrow({ where: { userId: person.id } });
+    await prisma.profileValue.create({
+      data: { userId: person.id, key: "name", value: "Jo", source: "agent", status: "suggested", agentId: agent.id, updatedAt: new Date(Date.now() - 30 * 60_000) },
+    });
+    await runReach();
+    const ring = (await api().get("/me/rings").set(as(phone.token))).body.rings.find((r: { kind: string }) => r.kind === "suggestion");
+    expect(ring.itemId).toBe("name");
+    expect((await api().post(`/me/profile/values/${ring.itemId}/confirm`).set(as(phone.token))).status).toBe(200);
+    expect((await api().get("/me/rings").set(as(phone.token))).body.rings.some((r: { kind: string }) => r.kind === "suggestion")).toBe(false);
+  });
+
   it("emails as the last step only when the person asked for it", async () => {
     const { person, wait } = await setup({ email: true, emailAfter: 5 });
     await wait(6);
