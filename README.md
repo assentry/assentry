@@ -63,3 +63,32 @@ curl -X POST http://localhost:4000/profile \
   -H "x-assentry-api-key: <partner api key>" \
   -d '{"credential":"<credential>","fields":["name","email"]}'
 ```
+
+## Running the tests
+
+```bash
+npm install
+docker compose up -d postgres
+npx prisma migrate dev
+npm test                          # API test suite (vitest)
+npm audit --omit=dev --audit-level=high
+```
+
+The same checks run on every push and pull request in
+`.github/workflows/checks.yml`, together with a gitleaks scan of the whole git
+history. `.github/workflows/codeql.yml` runs CodeQL static analysis over the
+JavaScript and TypeScript, with the `security-extended` query set.
+
+## Contributing, bugs and security
+
+- **Get the code**: `git clone https://github.com/assentry/assentry.git`
+- **Report a bug or request a change**: open an issue at
+  https://github.com/assentry/assentry/issues
+- **Contribute code**: read [CONTRIBUTING.md](CONTRIBUTING.md). Changes go in
+  through pull requests against `main`, and new behaviour needs tests.
+- **Report a vulnerability**: do not open a public issue. Follow
+  [SECURITY.md](SECURITY.md), which uses GitHub's private reporting.
+
+## Licence
+
+MIT. See [LICENSE](LICENSE).

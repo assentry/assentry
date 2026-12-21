@@ -1,6 +1,7 @@
 {
   "name": "assentry-core",
   "version": "0.1.0",
+  "license": "MIT",
   "private": true,
   "description": "Assentry identity, grant, verification and audit core service",
   "main": "dist/index.js",
