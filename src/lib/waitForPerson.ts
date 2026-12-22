@@ -16,7 +16,8 @@ import { prisma } from "./prisma";
 export type Answer =
   | { kind: "site"; site: string; domain: string; outcome: "allowed" | "declined" }
   | { kind: "request"; site: string; domain: string; detail: string; outcome: "provided" | "dismissed" }
-  | { kind: "suggestion"; detail: string; outcome: "approved" | "removed" | "kept_private" };
+  | { kind: "suggestion"; detail: string; outcome: "approved" | "removed" | "kept_private" }
+  | { kind: "permission"; site: string | null; outcome: "renewed" | "declined" };
 
 export type WaitResult =
   | { status: "answered"; answers: Answer[]; stillWaiting: number }
@@ -29,11 +30,12 @@ interface Snapshot {
   sites: Map<string, { site: string; domain: string }>;
   requests: Map<string, { site: string; domain: string; key: string; userId: string }>;
   suggestions: Map<string, { key: string; updatedAt: number }>;
+  permissions: Map<string, { site: string | null }>;
 }
 
 async function snapshot(agentId: string, userId: string, now: Date): Promise<Snapshot> {
   const since = new Date(now.getTime() - DAY_MS);
-  const [sites, requests, suggestions] = await Promise.all([
+  const [sites, requests, suggestions, permissions] = await Promise.all([
     prisma.siteApproval.findMany({
       where: { userId, agentId, allowedAt: null, declinedAt: null, requestedAt: { gte: since } },
       include: { partner: { select: { name: true, domain: true } } },
@@ -44,6 +46,10 @@ async function snapshot(agentId: string, userId: string, now: Date): Promise<Sna
       include: { partner: { select: { name: true, domain: true } } },
     }),
     prisma.profileValue.findMany({ where: { userId, agentId, status: "suggested" } }),
+    prisma.permissionRequest.findMany({
+      where: { userId, agentId, answeredAt: null, declinedAt: null, requestedAt: { gte: since } },
+      include: { partner: { select: { name: true } } },
+    }),
   ]);
   return {
     sites: new Map(sites.map((s) => [s.id, { site: s.partner.name, domain: s.partner.domain ?? "" }])),
@@ -51,10 +57,11 @@ async function snapshot(agentId: string, userId: string, now: Date): Promise<Sna
       requests.map((r) => [r.id, { site: r.partner.name, domain: r.partner.domain ?? "", key: r.key, userId }]),
     ),
     suggestions: new Map(suggestions.map((v) => [v.id, { key: v.key, updatedAt: v.updatedAt.getTime() }])),
+    permissions: new Map(permissions.map((p) => [p.id, { site: p.partner?.name ?? null }])),
   };
 }
 
-const size = (s: Snapshot) => s.sites.size + s.requests.size + s.suggestions.size;
+const size = (s: Snapshot) => s.sites.size + s.requests.size + s.suggestions.size + s.permissions.size;
 
 async function label(userId: string, key: string): Promise<string> {
   return (await fieldDefFor(userId, key))?.label ?? key;
@@ -90,6 +97,12 @@ async function answersSince(before: Snapshot, now: Snapshot, userId: string): Pr
       detail: await label(userId, v.key),
       outcome: !row ? "removed" : row.status === "confirmed" ? "approved" : "kept_private",
     });
+  }
+  for (const [id, p] of before.permissions) {
+    if (now.permissions.has(id)) continue;
+    const row = await prisma.permissionRequest.findUnique({ where: { id } });
+    if (row?.answeredAt) out.push({ kind: "permission", site: p.site, outcome: "renewed" });
+    else if (row?.declinedAt) out.push({ kind: "permission", site: p.site, outcome: "declined" });
   }
   return out;
 }
@@ -141,6 +154,12 @@ export function describeWait(result: WaitResult): string {
       return a.outcome === "provided"
         ? `The person provided their ${a.detail.toLowerCase()} for ${a.site} (${a.domain}). Carry on now: retry the step on that site, and it fetches the detail itself.`
         : `The person chose not to provide their ${a.detail.toLowerCase()} to ${a.site} (${a.domain}). Carry on without it if the site allows, or tell them.`;
+    }
+    if (a.kind === "permission") {
+      const where = a.site ? ` to ${a.site}` : "";
+      return a.outcome === "renewed"
+        ? `The person renewed your permission. If the sign-in page${where} is still open, it signs you in by itself; otherwise sign in again.`
+        : `The person declined to renew your permission. Don't sign in${where}; tell them.`;
     }
     return a.outcome === "approved"
       ? `The person approved your suggested ${a.detail.toLowerCase()}. Sites that asked for it can now get it: retry the step on the site.`

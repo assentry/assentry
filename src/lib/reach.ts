@@ -18,7 +18,7 @@ import { sendAlert, sendRing, type PushMessage } from "./push";
 // anything twice. When the thing is dealt with it stops waiting, and the
 // steps simply stop.
 
-export type WaitingKind = "site" | "request" | "suggestion";
+export type WaitingKind = "site" | "request" | "suggestion" | "permission";
 /** The first ring is "ring", later ones "ring2", "ring3" and so on, each recorded once. */
 export type RingStep = "ring" | `ring${number}`;
 export type Step = "notify" | "urgent" | RingStep | "email";
@@ -72,7 +72,7 @@ const agentName = (a: { label: string | null; platform: string } | null | undefi
 export async function waitingItems(now: Date, userId?: string): Promise<Waiting[]> {
   const since = new Date(now.getTime() - WINDOW_MS);
   const who = userId ? { userId } : {};
-  const [sites, requests, suggestions] = await Promise.all([
+  const [sites, requests, suggestions, permissions] = await Promise.all([
     prisma.siteApproval.findMany({
       where: { ...who, allowedAt: null, declinedAt: null, requestedAt: { gte: since }, partner: { revokedAt: null } },
       include: { partner: { select: { name: true, domain: true } } },
@@ -82,8 +82,17 @@ export async function waitingItems(now: Date, userId?: string): Promise<Waiting[
       include: { partner: { select: { name: true } } },
     }),
     prisma.profileValue.findMany({ where: { ...who, status: "suggested", updatedAt: { gte: since } } }),
+    prisma.permissionRequest.findMany({
+      where: { ...who, answeredAt: null, declinedAt: null, requestedAt: { gte: since } },
+      include: { partner: { select: { name: true } } },
+    }),
   ]);
-  const agentIds = [...sites.map((s) => s.agentId), ...requests.map((r) => r.agentId), ...suggestions.map((s) => s.agentId)].filter((id): id is string => Boolean(id));
+  const agentIds = [
+    ...sites.map((s) => s.agentId),
+    ...requests.map((r) => r.agentId),
+    ...suggestions.map((s) => s.agentId),
+    ...permissions.map((p) => p.agentId),
+  ].filter((id): id is string => Boolean(id));
   const agents = new Map(
     (await prisma.agent.findMany({ where: { id: { in: agentIds } }, select: { id: true, label: true, platform: true, revokedAt: true } })).map(
       (a) => [a.id, a],
@@ -139,6 +148,25 @@ export async function waitingItems(now: Date, userId?: string): Promise<Waiting[
       since: v.updatedAt,
       title: `${agentName(agent) ?? "Your agent"} suggested your ${def.label.toLowerCase()}`,
       body: "Approve it or remove it.",
+    });
+  }
+  for (const p of permissions) {
+    const agent = live(p.agentId);
+    // A revoked agent can't be given a permission; nothing to ask.
+    if (!agent) continue;
+    const name = agentName(agent) ?? "Your agent";
+    out.push({
+      kind: "permission",
+      itemId: p.id,
+      ref: `${p.id}:${p.requestedAt.getTime()}`,
+      userId: p.userId,
+      agentId: agent.id,
+      agentName: agentName(agent),
+      since: p.requestedAt,
+      title: `${name} needs its permission renewed`,
+      body: p.partner
+        ? `It's trying to sign in to ${p.partner.name}. Renew its permission so it can carry on.`
+        : "Renew its permission so it can carry on.",
     });
   }
   return out;

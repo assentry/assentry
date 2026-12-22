@@ -4,6 +4,7 @@ import { z } from "zod";
 import { FIELD_TYPES, GENERIC_FILE_RULES, personKey, STANDARD_FIELDS, TYPE_FORMATS, type FieldDef, type FileValue } from "../lib/fields";
 import { confirmEmailVerification, sharedEmailStatus, startEmailVerification } from "../lib/emailVerification";
 import { EmailNotConfiguredError, EmailSendError } from "../lib/mailer";
+import { declinePermissionRequest } from "../lib/permissionRequest";
 import { prisma } from "../lib/prisma";
 import {
   deleteFile,
@@ -130,14 +131,56 @@ async function openRequests(userId: string) {
   return out;
 }
 
+/** Agents waiting on the person for a permission (it ran out, was revoked, or never set up). */
+async function openPermissionRequests(userId: string) {
+  const rows = await prisma.permissionRequest.findMany({
+    where: {
+      userId,
+      answeredAt: null,
+      declinedAt: null,
+      requestedAt: { gte: new Date(Date.now() - 24 * 60 * 60 * 1000) },
+      agent: { revokedAt: null },
+    },
+    include: {
+      agent: { select: { id: true, label: true, platform: true } },
+      partner: { select: { name: true, domain: true } },
+    },
+    orderBy: { requestedAt: "desc" },
+  });
+  const latest = await prisma.grant.findMany({
+    where: { agentId: { in: rows.map((r) => r.agentId) } },
+    orderBy: { expiresAt: "desc" },
+  });
+  return rows.map((r) => {
+    // The permission to renew: the one that ended last (none if it never had one).
+    const grant = latest.find((g) => g.agentId === r.agentId) ?? null;
+    return {
+      id: r.id,
+      agent: r.agent,
+      site: r.partner ? { name: r.partner.name, domain: r.partner.domain } : null,
+      grant,
+      requestedAt: r.requestedAt,
+    };
+  });
+}
+
 meRouter.get("/notices", async (req: AuthedRequest, res) => {
-  const [requests, suggestions, sites] = await Promise.all([
+  const [requests, suggestions, sites, permissions] = await Promise.all([
     openRequests(req.userId!),
     prisma.profileValue.count({ where: { userId: req.userId!, status: "suggested" } }),
     prisma.siteApproval.count({ where: { userId: req.userId!, allowedAt: null, declinedAt: null } }),
+    openPermissionRequests(req.userId!),
   ]);
-  // `count` is for the Profile badge; `sites` for the Activity badge.
-  res.json({ requests, suggestions, count: requests.length + suggestions, sites });
+  // `count` is for the Profile badge; `sites` for the Activity badge; `permissions`
+  // are agents waiting for the person to renew (or set up) their permission.
+  res.json({ requests, suggestions, count: requests.length + suggestions, sites, permissions });
+});
+
+/** "Not now" on a permission request: the sign-in it held is refused, and the agent told. */
+meRouter.post("/permission-requests/:id/decline", async (req: AuthedRequest, res) => {
+  const ok = await declinePermissionRequest(req.userId!, req.params.id);
+  if (!ok) return res.status(404).json({ error: "nothing waiting" });
+  res.json({ ok: true });
 });
 
 meRouter.put("/profile/values/:key", async (req: AuthedRequest, res) => {

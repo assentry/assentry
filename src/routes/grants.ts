@@ -1,5 +1,6 @@
 import { Router } from "express";
 import { z } from "zod";
+import { answerPermissionRequest } from "../lib/permissionRequest";
 import { prisma } from "../lib/prisma";
 import { AuthedRequest, requireUser } from "../lib/userAuth";
 
@@ -49,6 +50,9 @@ grantsRouter.post("/", async (req: AuthedRequest, res) => {
       metadata: { expiresAt },
     },
   });
+
+  // An agent waiting on the person for a permission can carry on now.
+  await answerPermissionRequest(agentId, grant.id);
 
   // No credential here: the agent gets one per site, through its own
   // Assentry connection, bound to that site's verified domain.
@@ -118,6 +122,9 @@ grantsRouter.patch("/:id", async (req: AuthedRequest, res) => {
       },
     },
   });
+
+  // An agent waiting on the person for this permission can carry on now.
+  await answerPermissionRequest(grant.agentId, grant.id);
 
   res.json({ grant: updated });
 });

@@ -30,28 +30,29 @@ model User {
   // Minutes from when the agent started waiting until each step. Ringing
   // and email are off until the person turns them on. Quiet hours ("22:00"
   // to "07:00", in their time zone) hold back urgent alerts and rings.
-  reachNotifyAfter  Int     @default(1)
-  reachUrgentAfter  Int     @default(10)
-  reachRing         Boolean @default(false)
-  reachRingEvery    Int     @default(3)
-  reachEmail        Boolean @default(false)
-  reachEmailAfter   Int     @default(60)
-  reachQuietStart   String?
-  reachQuietEnd     String?
-  timeZone          String?
+  reachNotifyAfter Int     @default(1)
+  reachUrgentAfter Int     @default(10)
+  reachRing        Boolean @default(false)
+  reachRingEvery   Int     @default(3)
+  reachEmail       Boolean @default(false)
+  reachEmailAfter  Int     @default(60)
+  reachQuietStart  String?
+  reachQuietEnd    String?
+  timeZone         String?
 
-  agents        Agent[]
-  grants        Grant[]
-  auditLogs     AuditLog[]
-  profileValues ProfileValue[]
-  customFields  UserField[]
-  fieldRequests FieldRequest[]
-  files         StoredFile[]
-  siteApprovals SiteApproval[]
+  agents             Agent[]
+  grants             Grant[]
+  auditLogs          AuditLog[]
+  profileValues      ProfileValue[]
+  customFields       UserField[]
+  fieldRequests      FieldRequest[]
+  files              StoredFile[]
+  siteApprovals      SiteApproval[]
+  permissionRequests PermissionRequest[]
   emailVerifications EmailVerification[]
-  appSessions   AppSession[]
-  devices       Device[]
-  nudges        Nudge[]
+  appSessions        AppSession[]
+  devices            Device[]
+  nudges             Nudge[]
 }
 
 // One profile detail's value. `key` is a standard key ("email"), a person's
@@ -158,7 +159,7 @@ model Agent {
   // generated for or shown to a human. Null between consent and token
   // exchange (the brief window while the AI client completes the OAuth
   // dance).
-  secretHash String? @unique
+  secretHash       String?   @unique
   // Access tokens are short-lived; the AI client renews them with a
   // single-use refresh token, which is replaced on every use.
   accessExpiresAt  DateTime?
@@ -171,8 +172,9 @@ model Agent {
   mayRing Boolean @default(true)
   muted   Boolean @default(false)
 
-  grants    Grant[]
-  auditLogs AuditLog[]
+  grants            Grant[]
+  auditLogs         AuditLog[]
+  permissionRequest PermissionRequest?
 }
 
 // The authorisation a user grants to an agent: which data may be disclosed,
@@ -243,13 +245,13 @@ model OAuthAuthorizationCode {
 // audiences with different trust boundaries, and their session tokens are
 // not interchangeable (see lib/developerAuth.ts).
 model Developer {
-  id           String   @id @default(uuid())
-  email        String   @unique
-  passwordHash String
-  name         String?
-  createdAt    DateTime @default(now())
+  id             String   @id @default(uuid())
+  email          String   @unique
+  passwordHash   String
+  name           String?
+  createdAt      DateTime @default(now())
   // See User.sessionVersion.
-  sessionVersion Int @default(0)
+  sessionVersion Int      @default(0)
 
   partners Partner[]
 }
@@ -295,10 +297,11 @@ model Partner {
   // somewhere unregistered.
   linkRedirectUris String[] @default([])
 
-  auditLogs        AuditLog[]
-  accountLinkCodes AccountLinkCode[]
-  signInRequests   SignInRequest[]
-  siteApprovals    SiteApproval[]
+  auditLogs          AuditLog[]
+  accountLinkCodes   AccountLinkCode[]
+  signInRequests     SignInRequest[]
+  siteApprovals      SiteApproval[]
+  permissionRequests PermissionRequest[]
 }
 
 // Case 2 from STRATEGY.md's "what 'the agent logs in' actually means":
@@ -349,27 +352,27 @@ model AuditLog {
 // Assentry connection (MCP approve_sign_in), which is what ties the request
 // to a person's grant; the site then collects it, once, server-to-server.
 model SignInRequest {
-  id          String    @id @default(uuid())
+  id                String    @id @default(uuid())
   // SHA-256 of the code; the code itself is only ever returned to the site
   // once, when it's issued, so a database leak exposes no live codes.
-  codeHash    String    @unique
-  partnerId   String
-  partner     Partner   @relation(fields: [partnerId], references: [id])
-  grantId     String?
-  grant       Grant?    @relation(fields: [grantId], references: [id])
-  approvedAt  DateTime?
+  codeHash          String    @unique
+  partnerId         String
+  partner           Partner   @relation(fields: [partnerId], references: [id])
+  grantId           String?
+  grant             Grant?    @relation(fields: [grantId], references: [id])
+  approvedAt        DateTime?
   // SHA-256 of the one-time secret returned to the agent on approval. The
   // agent hands the secret to the site in the browser session it is driving;
   // the site presents it when collecting. A browser that never received it
   // cannot collect, which is what stops an approved code being redeemed by
   // whoever planted it.
   collectSecretHash String?
-  collectedAt DateTime?
+  collectedAt       DateTime?
   // Set when the person ends this sign-in from the Sign-ins screen; the
   // credential issued for it carries this request's id and stops working.
-  endedAt     DateTime?
-  expiresAt   DateTime
-  createdAt   DateTime  @default(now())
+  endedAt           DateTime?
+  expiresAt         DateTime
+  createdAt         DateTime  @default(now())
 
   @@index([grantId])
 }
@@ -431,6 +434,31 @@ model SiteApproval {
   declinedAt  DateTime?
 
   @@unique([userId, partnerId])
+}
+
+// An agent tried to act for the person without an active permission (it ran
+// out, was revoked, or was never set up). Instead of just failing, the person
+// is asked in the app, and reached like anything else waiting (lib/reach.ts).
+// Renewing or setting up the agent's permission answers it, and the sign-in
+// that was held goes through; declining refuses it. One per agent: asking
+// again while it's waiting keeps the original time, so rings aren't restarted.
+model PermissionRequest {
+  id              String    @id @default(uuid())
+  userId          String
+  user            User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  agentId         String    @unique
+  agent           Agent     @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  // The site it was trying to use, shown to the person.
+  partnerId       String?
+  partner         Partner?  @relation(fields: [partnerId], references: [id], onDelete: SetNull)
+  // The sign-in held while the person decides (an agent that never had a
+  // permission has none to point it at yet).
+  signInRequestId String?
+  requestedAt     DateTime  @default(now())
+  answeredAt      DateTime?
+  declinedAt      DateTime?
+
+  @@index([userId])
 }
 
 // Proof that the person controls the email address they share with sites.
