@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { requestMissingDetails } from "../src/lib/profile";
-import { runReach, RINGS_PER_AGENT_PER_DAY } from "../src/lib/reach";
+import { runReach } from "../src/lib/reach";
 import { api, connectAgent, createSite, grantAgent, prisma, resetDb, signUpDeveloper, signUpUser } from "./helpers";
 
 beforeEach(resetDb);
@@ -185,14 +185,15 @@ describe("reaching the person", () => {
     expect(await steps(person.id)).toEqual([]);
   });
 
-  it(`stops ringing after ${RINGS_PER_AGENT_PER_DAY} rings a day from one agent`, async () => {
-    const { person, agent, wait, site } = await setup({ ring: true });
-    for (let i = 0; i < RINGS_PER_AGENT_PER_DAY; i++) {
+  it("keeps ringing however many times an agent has rung today, once per waiting item", async () => {
+    const { person, agent, wait } = await setup({ ring: true });
+    for (let i = 0; i < 10; i++) {
       await prisma.nudge.create({ data: { userId: person.id, kind: "site", ref: `earlier-${i}`, itemId: "x", step: "ring", agentId: agent.id } });
     }
-    await wait(30);
+    const item = await wait(30);
     await runReach();
-    expect(await prisma.nudge.count({ where: { userId: person.id, step: "ring", ref: { startsWith: site.id } } })).toBe(0);
+    await runReach();
+    expect(await prisma.nudge.count({ where: { userId: person.id, step: "ring", itemId: item.id } })).toBe(1);
   });
 
   it("a suggestion is reached about by its detail's key, which the app confirms by", async () => {

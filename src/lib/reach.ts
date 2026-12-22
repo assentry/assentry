@@ -36,8 +36,6 @@ export interface Waiting {
 
 /** Things stop escalating a day after they started waiting. */
 const WINDOW_MS = 24 * 60 * 60 * 1000;
-/** Each agent can ring a person this many times a day at most. */
-export const RINGS_PER_AGENT_PER_DAY = 3;
 /** A ring the person hasn't answered stops showing after this long. */
 const RING_SHOWS_FOR_MS = 2 * 60 * 1000;
 
@@ -169,7 +167,8 @@ export async function runReach(now = new Date()): Promise<{ sent: number }> {
     if (waited >= user.reachNotifyAfter) due.add("notify");
     if (waited >= user.reachUrgentAfter && !quiet) due.add("urgent");
     if (user.reachRing && (agent?.mayRing ?? true) && waited >= user.reachRingAfter && !quiet) {
-      if ((await ringsToday(item, now)) < RINGS_PER_AGENT_PER_DAY) due.add("ring");
+      // No daily cap: people use their agents for many things. Each waiting item still rings once.
+      due.add("ring");
     }
     if (user.reachEmail && waited >= user.reachEmailAfter) due.add("email");
     if (!due.size) continue;
@@ -209,17 +208,6 @@ export async function runReach(now = new Date()): Promise<{ sent: number }> {
 }
 
 const webBase = () => (process.env.WEB_BASE_URL || "https://assentry.io").replace(/\/+$/, "");
-
-async function ringsToday(item: Waiting, now: Date): Promise<number> {
-  return prisma.nudge.count({
-    where: {
-      userId: item.userId,
-      step: "ring",
-      agentId: item.agentId,
-      createdAt: { gte: new Date(now.getTime() - 24 * 60 * 60 * 1000) },
-    },
-  });
-}
 
 async function deliver(step: Step, nudgeId: string, item: Waiting): Promise<boolean> {
   const devices = await prisma.device.findMany({ where: { userId: item.userId, appSession: { revokedAt: null } } });
