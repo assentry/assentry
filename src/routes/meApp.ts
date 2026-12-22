@@ -81,6 +81,7 @@ meAppRouter.put("/device", async (req: AuthedRequest, res) => {
     .object({
       platform: z.enum(["ios", "android"]),
       pushToken: z.string().min(10).max(4096).nullable().optional(),
+      // Sent by earlier app builds, which rang through a call; still accepted, no longer used.
       voipToken: z.string().min(10).max(4096).nullable().optional(),
       apnsEnv: z.enum(["sandbox", "production"]).optional(),
       timeZone: z.string().max(64).optional(),

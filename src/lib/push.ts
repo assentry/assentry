@@ -4,8 +4,9 @@ import jwt from "jsonwebtoken";
 import { prisma } from "./prisma";
 
 // Push to the Assentry app.
-// - iPhone: Apple's push service directly. Alerts for notifications, and
-//   VoIP pushes for rings (only those can show the phone's own call screen).
+// - iPhone: Apple's push service directly. Notifications are alerts; a ring
+//   is a time-sensitive alert with the app's ringing sound, which opens the
+//   full-screen request when tapped (no call screen: Assentry isn't a phone app).
 //   Needs APNS_KEY (the .p8 key's contents), APNS_KEY_ID and APNS_TEAM_ID;
 //   APNS_BUNDLE_ID defaults to io.assentry.app.
 // - Android: Firebase Cloud Messaging. Needs FCM_SERVICE_ACCOUNT (the
@@ -51,7 +52,7 @@ export async function sendAlert(devices: DeviceRow[], m: PushMessage, urgent: bo
   let any = false;
   for (const d of devices) {
     if (d.platform === "ios" && d.pushToken) {
-      const ok = await apnsSend(d, d.pushToken, "alert", {
+      const ok = await apnsSend(d, d.pushToken, {
         aps: {
           alert: { title: m.title, body: m.body },
           sound: "default",
@@ -74,15 +75,31 @@ export async function sendAlert(devices: DeviceRow[], m: PushMessage, urgent: bo
   return any;
 }
 
-/** Rings the phone: the system's own call screen, with Approve and Decline in the app. */
+/**
+ * Rings the phone. iPhone: a time-sensitive alert that plays the app's ringing
+ * sound (ring.caf, up to 30 seconds) and opens the full-screen request when tapped.
+ * Android: a data message; the app shows its own full-screen ringing request.
+ */
 export async function sendRing(devices: DeviceRow[], m: PushMessage): Promise<boolean> {
   if (!devices.length) return false;
   let any = false;
   for (const d of devices) {
-    if (d.platform === "ios" && d.voipToken) {
-      const ok = await apnsSend(d, d.voipToken, "voip", {
-        ring: { id: m.id, kind: m.kind, itemId: m.itemId, title: m.title, body: m.body, agentName: m.agentName ?? "Your agent" },
-      });
+    if (d.platform === "ios" && d.pushToken) {
+      const ok = await apnsSend(
+        d,
+        d.pushToken,
+        {
+          aps: {
+            alert: { title: m.title, body: m.body },
+            sound: "ring.caf",
+            "interruption-level": "time-sensitive",
+            "thread-id": m.kind,
+          },
+          assentry: { type: "ring", id: m.id, kind: m.kind, itemId: m.itemId },
+        },
+        // A ring that can't arrive within a minute is no use.
+        60,
+      );
       any ||= ok;
     } else if (d.platform === "android" && d.pushToken) {
       // Data only: the app shows its full-screen call itself.
@@ -111,15 +128,15 @@ function apnsBearer(cfg: NonNullable<ReturnType<typeof apns>>): string {
   return token;
 }
 
-async function apnsSend(device: DeviceRow, token: string, type: "alert" | "voip", payload: object): Promise<boolean> {
+async function apnsSend(device: DeviceRow, token: string, payload: object, expiresIn = 3600): Promise<boolean> {
   const cfg = apns();
   if (!cfg) {
     if (process.env.NODE_ENV === "production") return false;
-    logInstead(type === "voip" ? "ring (iPhone)" : "alert (iPhone)", [device], payloadMessage(payload));
+    const type = (payload as { assentry?: { type?: string } }).assentry?.type ?? "alert";
+    logInstead(`${type} (iPhone)`, [device], payloadMessage(payload));
     return false;
   }
   const host = device.apnsEnv === "sandbox" ? "https://api.sandbox.push.apple.com" : "https://api.push.apple.com";
-  const topic = type === "voip" ? `${cfg.bundleId}.voip` : cfg.bundleId;
   const body = JSON.stringify(payload);
   return new Promise((resolve) => {
     const client = http2.connect(host);
@@ -128,11 +145,10 @@ async function apnsSend(device: DeviceRow, token: string, type: "alert" | "voip"
       ":method": "POST",
       ":path": `/3/device/${token}`,
       authorization: `bearer ${apnsBearer(cfg)}`,
-      "apns-topic": topic,
-      "apns-push-type": type,
+      "apns-topic": cfg.bundleId,
+      "apns-push-type": "alert",
       "apns-priority": "10",
-      // A ring that can't arrive within a minute is no use; alerts may wait an hour.
-      "apns-expiration": String(Math.floor(Date.now() / 1000) + (type === "voip" ? 60 : 3600)),
+      "apns-expiration": String(Math.floor(Date.now() / 1000) + expiresIn),
       "content-type": "application/json",
     });
     let status = 0;
@@ -145,7 +161,7 @@ async function apnsSend(device: DeviceRow, token: string, type: "alert" | "voip"
       // The phone no longer has this address: stop using it.
       if (status === 410 || /BadDeviceToken|Unregistered|DeviceTokenNotForTopic/.test(text)) {
         await prisma.device
-          .update({ where: { id: device.id }, data: type === "voip" ? { voipToken: null } : { pushToken: null } })
+          .update({ where: { id: device.id }, data: { pushToken: null } })
           .catch(() => {});
       } else if (process.env.NODE_ENV !== "test") {
         console.error(`[push] Apple said ${status}: ${text}`);
@@ -161,9 +177,7 @@ async function apnsSend(device: DeviceRow, token: string, type: "alert" | "voip"
 }
 
 function payloadMessage(payload: object): PushMessage {
-  const p = payload as { ring?: PushMessage; aps?: { alert?: { title: string; body: string } }; assentry?: PushMessage };
-  const r = p.ring;
-  if (r) return r;
+  const p = payload as { aps?: { alert?: { title: string; body: string } }; assentry?: PushMessage };
   return { id: p.assentry?.id ?? "", kind: p.assentry?.kind ?? "", itemId: "", title: p.aps?.alert?.title ?? "", body: p.aps?.alert?.body ?? "", agentName: null };
 }
 
