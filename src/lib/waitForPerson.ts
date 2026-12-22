@@ -98,11 +98,12 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /**
  * Waits until the person answers anything this agent is waiting on, or until
- * `timeoutMs` passes. Returns at once when nothing is waiting.
+ * `timeoutMs` passes (kept under the API's 30-second limit per request; the
+ * agent calls again to keep waiting). Returns at once when nothing is waiting.
  */
 export async function waitForPerson(
   agentId: string,
-  { timeoutMs = 45_000, pollMs = 1_000 }: { timeoutMs?: number; pollMs?: number } = {},
+  { timeoutMs = 25_000, pollMs = 1_000 }: { timeoutMs?: number; pollMs?: number } = {},
 ): Promise<WaitResult> {
   const agent = await prisma.agent.findUnique({ where: { id: agentId } });
   if (!agent || agent.revokedAt) return { status: "nothing_waiting" };

@@ -238,7 +238,7 @@ export function buildMcpServerForAgent(agentId: string): McpServer {
       description:
         "Waits until the person answers something you're waiting on: allowing or declining a site you're signing in " +
         "to, providing or dismissing a detail a site asked for, or approving or removing your suggestion. Returns the " +
-        "moment they answer (up to about 45 seconds; call it again to keep waiting) and says how to carry on. When a " +
+        "moment they answer (up to about 25 seconds; call it again to keep waiting) and says how to carry on. When a " +
         "detail was provided, retry the step on the site: it fetches the details itself. Returns at once if nothing is waiting.",
       inputSchema: {},
     },
