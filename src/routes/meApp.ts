@@ -4,6 +4,7 @@ import { z } from "zod";
 import { prisma } from "../lib/prisma";
 import { deleteFile, publicBaseUrl } from "../lib/profile";
 import { activeRings, answerRing } from "../lib/reach";
+import { passwordMatches } from "../lib/security";
 import { contentMatchesType, storage } from "../lib/storage";
 import { AuthedRequest, requireUser } from "../lib/userAuth";
 
@@ -210,5 +211,43 @@ meAppRouter.get("/rings", async (req: AuthedRequest, res) => {
 meAppRouter.post("/rings/:id/answered", async (req: AuthedRequest, res) => {
   const ok = await answerRing(req.userId!, req.params.id);
   if (!ok) return res.status(404).json({ error: "ring not found" });
+  res.json({ ok: true });
+});
+
+// Deleting the account: the person, everything they saved, their agents and
+// permissions, and their activity. Asks for the password, so a phone left
+// unlocked can't do it. Sites keep only what they were already given.
+meAppRouter.delete("/", async (req: AuthedRequest, res) => {
+  const parsed = z.object({ password: z.string().min(1).max(200) }).safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: "enter your password to delete your account" });
+  const user = await prisma.user.findUnique({ where: { id: req.userId! } });
+  if (!user) return res.status(401).json({ error: "signed out" });
+  if (!(await passwordMatches(user.passwordHash, parsed.data.password))) {
+    return res.status(403).json({ error: "that password isn't right" });
+  }
+
+  const userId = user.id;
+  const agentIds = (await prisma.agent.findMany({ where: { userId }, select: { id: true } })).map((a) => a.id);
+  const grantIds = (await prisma.grant.findMany({ where: { userId }, select: { id: true } })).map((g) => g.id);
+  const files = await prisma.storedFile.findMany({ where: { userId }, select: { storageKey: true } });
+
+  await prisma.$transaction([
+    prisma.auditLog.deleteMany({ where: { userId } }),
+    // Entries kept elsewhere (a site's own records) no longer point at them.
+    prisma.auditLog.updateMany({
+      where: { OR: [{ agentId: { in: agentIds } }, { grantId: { in: grantIds } }] },
+      data: { agentId: null, grantId: null },
+    }),
+    prisma.signInRequest.deleteMany({ where: { grantId: { in: grantIds } } }),
+    prisma.oAuthAuthorizationCode.deleteMany({ where: { userId } }),
+    prisma.grant.deleteMany({ where: { userId } }),
+    prisma.siteApproval.deleteMany({ where: { userId } }),
+    prisma.profileValue.deleteMany({ where: { userId } }),
+    prisma.agent.deleteMany({ where: { userId } }),
+    // The rest (details, files' records, phones, sessions) goes with the person.
+    prisma.user.delete({ where: { id: userId } }),
+  ]);
+  // The files themselves, after the records are gone.
+  await Promise.all(files.map((f) => storage.remove(f.storageKey).catch(() => {})));
   res.json({ ok: true });
 });

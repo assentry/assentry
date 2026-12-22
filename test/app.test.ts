@@ -206,3 +206,36 @@ describe("reaching the person", () => {
     expect(await prisma.device.count({ where: { userId: person.id } })).toBe(1);
   });
 });
+
+describe("deleting the account", () => {
+  it("needs the password, then removes the person and everything in it", async () => {
+    const person = await signUpUser();
+    const phone = await appLogin(person.email);
+    const agent = await connectAgent(person.id);
+    await api().post("/grants").set(as(person.token)).send({ agentId: agent.id, consentedFields: ["name"], expiresInMinutes: 60 });
+    await api().put("/me/profile/values/name").set(as(person.token)).send({ value: "Ada", approved: true });
+    await api().put("/me/device").set(as(phone.token)).send({ platform: "ios", pushToken: "a".repeat(64) });
+
+    expect((await api().delete("/me").set(as(phone.token)).send({})).status).toBe(400);
+    expect((await api().delete("/me").set(as(phone.token)).send({ password: "wrong password" })).status).toBe(403);
+    expect(await prisma.user.findUnique({ where: { id: person.id } })).not.toBeNull();
+
+    expect((await api().delete("/me").set(as(phone.token)).send({ password: PASSWORD })).status).toBe(200);
+    expect(await prisma.user.findUnique({ where: { id: person.id } })).toBeNull();
+    for (const count of [
+      prisma.agent.count({ where: { userId: person.id } }),
+      prisma.grant.count({ where: { userId: person.id } }),
+      prisma.profileValue.count({ where: { userId: person.id } }),
+      prisma.auditLog.count({ where: { userId: person.id } }),
+      prisma.device.count({ where: { userId: person.id } }),
+      prisma.appSession.count({ where: { userId: person.id } }),
+    ]) {
+      expect(await count).toBe(0);
+    }
+    // Every session it had is over, on the phone and the website.
+    expect((await api().get("/auth/me").set(as(person.token))).status).toBe(401);
+    expect((await api().post("/auth/app/refresh").send({ refreshToken: phone.refreshToken })).status).toBe(401);
+    // The email is free to sign up again.
+    expect((await api().post("/auth/signup").send({ email: person.email, password: PASSWORD })).status).toBe(201);
+  });
+});
