@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
+import { requestMissingDetails } from "../src/lib/profile";
 import { runReach, RINGS_PER_AGENT_PER_DAY } from "../src/lib/reach";
-import { api, connectAgent, createSite, prisma, resetDb, signUpDeveloper, signUpUser } from "./helpers";
+import { api, connectAgent, createSite, grantAgent, prisma, resetDb, signUpDeveloper, signUpUser } from "./helpers";
 
 beforeEach(resetDb);
 
@@ -151,6 +152,37 @@ describe("reaching the person", () => {
     await api().put("/me/reach").set(as(phone.token)).send({ agents: [{ id: agent.id, muted: false }], quietStart: "00:00", quietEnd: "23:59" });
     await runReach();
     expect(await steps(person.id)).toEqual(["notify"]);
+  });
+
+  it("a site's request follows the rules for the agent that signed in to it: muted stays quiet, no ring when it may not", async () => {
+    const person = await signUpUser();
+    const phone = await appLogin(person.email);
+    await api().put("/me/device").set(as(phone.token)).send({ platform: "ios", pushToken: "alert-token-123456", voipToken: "voip-token-123456", apnsEnv: "sandbox" });
+    await api().put("/me/reach").set(as(phone.token)).send({ ring: true });
+    const agent = await connectAgent(person.id);
+    const dev = await signUpDeveloper();
+    const site = await createSite(dev.token, undefined, [{ key: "name", required: true }]);
+    await grantAgent(person.token, agent.id);
+    const grant = await prisma.grant.findFirstOrThrow({ where: { agentId: agent.id } });
+    const partner = await prisma.partner.findUniqueOrThrow({ where: { id: site.id } });
+    await requestMissingDetails(partner, grant);
+    const request = await prisma.fieldRequest.findFirstOrThrow({ where: { userId: person.id } });
+    expect(request.agentId).toBe(agent.id);
+    await prisma.fieldRequest.update({ where: { id: request.id }, data: { createdAt: new Date(Date.now() - 30 * 60_000) } });
+    const later = new Date();
+
+    await runReach(later);
+    expect(await steps(person.id)).toEqual(["notify", "ring", "urgent"]);
+
+    await prisma.nudge.deleteMany({});
+    await api().put("/me/reach").set(as(phone.token)).send({ agents: [{ id: agent.id, mayRing: false }] });
+    await runReach(later);
+    expect(await steps(person.id)).toEqual(["notify", "urgent"]);
+
+    await prisma.nudge.deleteMany({});
+    await api().put("/me/reach").set(as(phone.token)).send({ agents: [{ id: agent.id, muted: true }] });
+    await runReach(later);
+    expect(await steps(person.id)).toEqual([]);
   });
 
   it(`stops ringing after ${RINGS_PER_AGENT_PER_DAY} rings a day from one agent`, async () => {

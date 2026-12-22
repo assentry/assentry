@@ -60,7 +60,7 @@ export async function waitingItems(now: Date, userId?: string): Promise<Waiting[
     }),
     prisma.profileValue.findMany({ where: { ...who, status: "suggested", updatedAt: { gte: since } } }),
   ]);
-  const agentIds = [...sites.map((s) => s.agentId), ...suggestions.map((s) => s.agentId)].filter((id): id is string => Boolean(id));
+  const agentIds = [...sites.map((s) => s.agentId), ...requests.map((r) => r.agentId), ...suggestions.map((s) => s.agentId)].filter((id): id is string => Boolean(id));
   const agents = new Map(
     (await prisma.agent.findMany({ where: { id: { in: agentIds } }, select: { id: true, label: true, platform: true, revokedAt: true } })).map(
       (a) => [a.id, a],
@@ -87,13 +87,15 @@ export async function waitingItems(now: Date, userId?: string): Promise<Waiting[
   for (const r of requests) {
     const def = await fieldDefFor(r.userId, r.key);
     if (!def) continue;
+    // The agent whose sign-in made the site ask: its mute and ring rules apply.
+    const agent = live(r.agentId);
     out.push({
       kind: "request",
       itemId: r.id,
       ref: `${r.id}:${r.createdAt.getTime()}`,
       userId: r.userId,
-      agentId: null,
-      agentName: null,
+      agentId: agent?.id ?? null,
+      agentName: agentName(agent),
       since: r.createdAt,
       title: `${r.partner.name} asks for your ${def.label.toLowerCase()}`,
       body: r.required ? "Your agent needs it to carry on." : "Add it if you'd like to share it.",

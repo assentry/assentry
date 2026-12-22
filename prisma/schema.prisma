@@ -98,6 +98,9 @@ model FieldRequest {
   partner    Partner   @relation(fields: [partnerId], references: [id], onDelete: Cascade)
   key        String // profile key, as in ProfileValue
   required   Boolean
+  // The agent whose sign-in made the site ask, so the person's rules for that
+  // agent (muted, may ring) cover the request too (lib/reach.ts).
+  agentId    String?
   createdAt  DateTime  @default(now())
   resolvedAt DateTime?
 
