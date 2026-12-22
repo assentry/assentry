@@ -6,8 +6,10 @@ export const auditRouter = Router();
 auditRouter.use(requireUser);
 
 auditRouter.get("/", async (req: AuthedRequest, res) => {
+  // ?grantId= narrows it to one permission's whole history (newest first).
+  const grantId = typeof req.query.grantId === "string" ? req.query.grantId : undefined;
   const logs = await prisma.auditLog.findMany({
-    where: { userId: req.userId! },
+    where: { userId: req.userId!, ...(grantId ? { grantId } : {}) },
     include: {
       agent: { select: { id: true, label: true, platform: true, revokedAt: true } },
       grant: { select: { id: true, consentedFields: true, expiresAt: true, revokedAt: true } },

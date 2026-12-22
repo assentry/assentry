@@ -50,6 +50,11 @@ export async function resolveGrant(
     return { valid: false, reason: "wrong_site", grant, agent, user };
   }
   if (grant.revokedAt) return { valid: false, reason: "revoked", grant, agent, user };
+  // A permission brought back after it expired or was revoked starts fresh: passes
+  // issued before that stay dead. (iat is in whole seconds, so compare at that grain.)
+  if (grant.renewedAt && payload.issuedAt && payload.issuedAt.getTime() < Math.floor(grant.renewedAt.getTime() / 1000) * 1000) {
+    return { valid: false, reason: "revoked", grant, agent, user };
+  }
   if (agent.revokedAt) return { valid: false, reason: "agent_revoked", grant, agent, user };
   if (grant.expiresAt.getTime() < Date.now()) return { valid: false, reason: "expired", grant, agent, user };
 

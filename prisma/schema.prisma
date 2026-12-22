@@ -190,6 +190,9 @@ model Grant {
   consentedFields String[]  @default([]) // profile fields this grant may disclose, e.g. ["name","email","resume"]
   expiresAt       DateTime
   revokedAt       DateTime?
+  // Set when the person brings an expired or revoked permission back. Passes
+  // issued before it stay dead, so renewing never revives an old sign-in.
+  renewedAt       DateTime?
   createdAt       DateTime  @default(now())
 
   auditLogs      AuditLog[]
