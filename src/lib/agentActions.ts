@@ -1,5 +1,6 @@
 import { issueCredential } from "./credential";
 import { normaliseDomain } from "./domain";
+import { askPersonForPermission } from "./permissionRequest";
 import { prisma } from "./prisma";
 import { askPersonAboutSite } from "./siteApproval";
 
@@ -33,7 +34,8 @@ export const DIRECT_CREDENTIAL_TTL_MS = 15 * 60 * 1000;
 export type CredentialOutcome =
   | { ok: true; credential: string; expiresAt: Date; siteName: string; site: string }
   | { ok: false; error: "grant_not_found" | "grant_revoked" | "grant_expired" | "unknown_site" }
-  | { ok: false; error: "awaiting_person"; siteName: string; site: string };
+  | { ok: false; error: "awaiting_person"; siteName: string; site: string }
+  | { ok: false; error: "awaiting_permission"; siteName: string | null; site: string | null };
 
 /**
  * A credential for presenting in an Authorization header, issued for one
@@ -46,13 +48,18 @@ export async function issueCredentialForAgentGrant(
 ): Promise<CredentialOutcome> {
   const grant = await prisma.grant.findFirst({ where: { id: grantId, agentId } });
   if (!grant) return { ok: false, error: "grant_not_found" };
-  if (grant.revokedAt) return { ok: false, error: "grant_revoked" };
-  if (grant.expiresAt.getTime() < Date.now()) return { ok: false, error: "grant_expired" };
 
   const domain = normaliseDomain(siteDomain);
   const site = domain
     ? await prisma.partner.findFirst({ where: { domain, domainVerifiedAt: { not: null }, revokedAt: null } })
     : null;
+
+  // Ran out or withdrawn: instead of failing, ask the person to renew it (in the
+  // app, then by ringing). The agent waits for them with wait_for_person.
+  if (grant.revokedAt || grant.expiresAt.getTime() < Date.now()) {
+    await askPersonForPermission(grant.userId, agentId, { partnerId: site?.id ?? null, grantId: grant.id });
+    return { ok: false, error: "awaiting_permission", siteName: site?.name ?? null, site: site?.domain ?? null };
+  }
   if (!site || !site.domain) return { ok: false, error: "unknown_site" };
 
   // First time for this site: the person allows it in the app first.

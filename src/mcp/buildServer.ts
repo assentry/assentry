@@ -95,7 +95,11 @@ export function buildMcpServerForAgent(agentId: string): McpServer {
             : outcome.error === "awaiting_person"
               ? `This is the first time for "${outcome.siteName}" (${outcome.site}): the person needs to allow this site ` +
                 "in the Assentry app (Activity) first. Tell them, call wait_for_person (it returns the moment they answer), then call get_credential again."
-              : outcome.error.replace(/_/g, " ");
+              : outcome.error === "awaiting_permission"
+                ? "Your permission has run out or was withdrawn, so the person has been asked to renew it in the Assentry app " +
+                  "(their phone rings if they don't answer). Tell them, call wait_for_person (it returns the moment they answer), " +
+                  "then call get_credential again."
+                : outcome.error.replace(/_/g, " ");
         return { isError: true, content: [{ type: "text" as const, text }] };
       }
       return {
@@ -166,6 +170,22 @@ export function buildMcpServerForAgent(agentId: string): McpServer {
             "There is more than one active authorisation. Call list_my_authorizations and pass the grantId to use.",
         };
         return { isError: true, content: [{ type: "text" as const, text: messages[outcome.error] }] };
+      }
+      if (outcome.awaitingPerson && outcome.awaiting === "permission") {
+        return {
+          content: [
+            {
+              type: "text" as const,
+              text:
+                `Waiting for the person: your permission has run out or was withdrawn, so they have been asked to renew it ` +
+                "in the Assentry app (their phone rings if they don't answer). Tell them. Meanwhile, in the same browser tab, open " +
+                `${handoffUrl(outcome.siteDomain, outcome.collectSecret)} ` +
+                `and go back to the page you were on ("${outcome.siteName}"); the sign-in cannot complete without it. Once they renew ` +
+                "it, the page signs you in by itself within a few seconds; within 10 minutes, or reload for a new code after that. " +
+                "Call wait_for_person to know the moment they answer.",
+            },
+          ],
+        };
       }
       if (outcome.awaitingPerson) {
         return {
