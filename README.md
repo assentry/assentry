@@ -1,3 +1,10 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset=".github/assets/logo-dark.png">
+    <img alt="Assentry" src=".github/assets/logo-light.png" width="320">
+  </picture>
+</p>
+
 # Assentry core
 
 Identity, grant, verification, audit, partner SDK and OAuth-connected agent access for Assentry: the first build slice per `STRATEGY.md` §9 and the locked agent-integration model.
