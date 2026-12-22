@@ -12,6 +12,7 @@
     "prisma:generate": "prisma generate",
     "prisma:migrate": "prisma migrate dev",
     "seed:partner": "ts-node scripts/seedPartner.ts",
+    "reach:demo": "ts-node scripts/reachDemo.ts",
     "test": "vitest run"
   },
   "dependencies": {

@@ -24,7 +24,7 @@ describe("the tools Claude sees", () => {
       title?: string;
       annotations?: { readOnlyHint?: boolean; destructiveHint?: boolean };
     }[];
-    expect(tools.length).toBe(5);
+    expect(tools.length).toBe(6);
     for (const t of tools) {
       expect(t.title, t.name).toBeTruthy();
       expect(t.name.length).toBeLessThanOrEqual(64);
@@ -32,6 +32,6 @@ describe("the tools Claude sees", () => {
       expect(t.annotations?.destructiveHint, t.name).toBe(false);
     }
     const readOnly = tools.filter((t) => t.annotations!.readOnlyHint).map((t) => t.name).sort();
-    expect(readOnly).toEqual(["list_my_authorizations", "list_requested_details"]);
+    expect(readOnly).toEqual(["list_my_authorizations", "list_requested_details", "wait_for_person"]);
   });
 });

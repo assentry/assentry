@@ -267,8 +267,8 @@ export async function requestMissingDetails(partner: Partner, grant: Grant): Pro
       out.push({ key: decl.key, label: def.label, type: def.type, required: decl.required, reason: "missing" });
       await prisma.fieldRequest.upsert({
         where: { userId_partnerId_key: { userId: grant.userId, partnerId: partner.id, key: pKey } },
-        create: { userId: grant.userId, partnerId: partner.id, key: pKey, required: decl.required },
-        update: { required: decl.required, resolvedAt: null },
+        create: { userId: grant.userId, partnerId: partner.id, key: pKey, required: decl.required, agentId: grant.agentId },
+        update: { required: decl.required, resolvedAt: null, agentId: grant.agentId },
       });
       continue;
     }
@@ -285,8 +285,8 @@ export async function requestMissingDetails(partner: Partner, grant: Grant): Pro
         // Ask the person whether to share it with this site (one tap in the app).
         await prisma.fieldRequest.upsert({
           where: { userId_partnerId_key: { userId: grant.userId, partnerId: partner.id, key: pKey } },
-          create: { userId: grant.userId, partnerId: partner.id, key: pKey, required: decl.required },
-          update: { required: decl.required },
+          create: { userId: grant.userId, partnerId: partner.id, key: pKey, required: decl.required, agentId: grant.agentId },
+          update: { required: decl.required, agentId: grant.agentId },
         });
       }
     }

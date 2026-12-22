@@ -1,0 +1,305 @@
+import { sendEmail } from "./mailer";
+import { prisma } from "./prisma";
+import { fieldDefFor } from "./profile";
+import { sendAlert, sendRing, type PushMessage } from "./push";
+
+// Reaching the person when an agent is waiting on them.
+//
+// Only the system decides to reach anyone. This job looks at what is
+// waiting (a site to allow, a detail a site asked for, a detail an agent
+// suggested), and, following the person's own rules, steps up: a
+// notification, then an urgent one, then (if they turned it on) ringing
+// their phone, and (if they turned it on) an email. Nothing a person or an
+// agent sends can start a ring; agents are untrusted, so they never control
+// when or how often someone is reached.
+//
+// Each step is recorded once per waiting thing (Nudge, unique on kind, ref,
+// step), so running the job twice, or on two servers at once, never sends
+// anything twice. When the thing is dealt with it stops waiting, and the
+// steps simply stop.
+
+export type WaitingKind = "site" | "request" | "suggestion";
+/** The first ring is "ring", later ones "ring2", "ring3" and so on, each recorded once. */
+export type RingStep = "ring" | `ring${number}`;
+export type Step = "notify" | "urgent" | RingStep | "email";
+
+/**
+ * Ringing, for anything waiting on the person: the first ring a minute in, then
+ * every 1, 2, 3 or 5 minutes (their choice, 3 unless changed) until 10 minutes,
+ * which is as long as a site's sign-in page waits (lib/signIn.ts), so every ring
+ * comes while answering it still lets the agent carry on.
+ */
+export const FIRST_RING_MIN = 1;
+export const RING_UNTIL_MIN = 10;
+export const RING_EVERY_CHOICES = [1, 2, 3, 5] as const;
+
+/** The minutes, after something began waiting, at which it rings. */
+export function ringTimes(every: number): number[] {
+  const step = Math.max(1, every);
+  const out: number[] = [];
+  for (let t = FIRST_RING_MIN; t <= RING_UNTIL_MIN; t += step) out.push(t);
+  return out;
+}
+
+const ringStep = (i: number): RingStep => (i === 0 ? "ring" : `ring${i + 1}`);
+/** Every ring step there can be (the most rings: one a minute). */
+const RING_STEPS: RingStep[] = ringTimes(1).map((_, i) => ringStep(i));
+const isRing = (step: string) => step.startsWith("ring");
+
+export interface Waiting {
+  kind: WaitingKind;
+  itemId: string;
+  /** The item plus when it began waiting: a fresh ask about the same thing starts afresh. */
+  ref: string;
+  userId: string;
+  agentId: string | null;
+  agentName: string | null;
+  since: Date;
+  title: string;
+  body: string;
+}
+
+/** Things stop escalating a day after they started waiting. */
+const WINDOW_MS = 24 * 60 * 60 * 1000;
+/** A ring the person hasn't answered stops showing after this long. */
+const RING_SHOWS_FOR_MS = 2 * 60 * 1000;
+
+const PLATFORM_NAMES: Record<string, string> = { claude: "Claude", chatgpt: "ChatGPT", grok: "Grok", other: "Your agent" };
+const agentName = (a: { label: string | null; platform: string } | null | undefined) =>
+  a ? (a.label ?? PLATFORM_NAMES[a.platform] ?? "Your agent") : null;
+
+/** Everything agents are waiting on, for one person or for everyone. */
+export async function waitingItems(now: Date, userId?: string): Promise<Waiting[]> {
+  const since = new Date(now.getTime() - WINDOW_MS);
+  const who = userId ? { userId } : {};
+  const [sites, requests, suggestions] = await Promise.all([
+    prisma.siteApproval.findMany({
+      where: { ...who, allowedAt: null, declinedAt: null, requestedAt: { gte: since }, partner: { revokedAt: null } },
+      include: { partner: { select: { name: true, domain: true } } },
+    }),
+    prisma.fieldRequest.findMany({
+      where: { ...who, resolvedAt: null, createdAt: { gte: since }, partner: { revokedAt: null } },
+      include: { partner: { select: { name: true } } },
+    }),
+    prisma.profileValue.findMany({ where: { ...who, status: "suggested", updatedAt: { gte: since } } }),
+  ]);
+  const agentIds = [...sites.map((s) => s.agentId), ...requests.map((r) => r.agentId), ...suggestions.map((s) => s.agentId)].filter((id): id is string => Boolean(id));
+  const agents = new Map(
+    (await prisma.agent.findMany({ where: { id: { in: agentIds } }, select: { id: true, label: true, platform: true, revokedAt: true } })).map(
+      (a) => [a.id, a],
+    ),
+  );
+  const live = (id: string | null) => (id && agents.get(id) && !agents.get(id)!.revokedAt ? agents.get(id)! : null);
+
+  const out: Waiting[] = [];
+  for (const s of sites) {
+    const agent = live(s.agentId);
+    const name = agentName(agent) ?? "Your agent";
+    out.push({
+      kind: "site",
+      itemId: s.id,
+      ref: `${s.id}:${s.requestedAt.getTime()}`,
+      userId: s.userId,
+      agentId: agent?.id ?? null,
+      agentName: agentName(agent),
+      since: s.requestedAt,
+      title: `${name} wants to sign in to ${s.partner.name}`,
+      body: `Allow ${s.partner.domain} so your agent can carry on.`,
+    });
+  }
+  for (const r of requests) {
+    const def = await fieldDefFor(r.userId, r.key);
+    if (!def) continue;
+    // The agent whose sign-in made the site ask: its mute and ring rules apply.
+    const agent = live(r.agentId);
+    out.push({
+      kind: "request",
+      itemId: r.id,
+      ref: `${r.id}:${r.createdAt.getTime()}`,
+      userId: r.userId,
+      agentId: agent?.id ?? null,
+      agentName: agentName(agent),
+      since: r.createdAt,
+      title: `${r.partner.name} asks for your ${def.label.toLowerCase()}`,
+      body: r.required ? "Your agent needs it to carry on." : "Add it if you'd like to share it.",
+    });
+  }
+  for (const v of suggestions) {
+    const def = await fieldDefFor(v.userId, v.key);
+    if (!def) continue;
+    const agent = live(v.agentId);
+    out.push({
+      kind: "suggestion",
+      // The detail's key: the app confirms or removes a suggestion by key.
+      itemId: v.key,
+      ref: `${v.id}:${v.updatedAt.getTime()}`,
+      userId: v.userId,
+      agentId: agent?.id ?? null,
+      agentName: agentName(agent),
+      since: v.updatedAt,
+      title: `${agentName(agent) ?? "Your agent"} suggested your ${def.label.toLowerCase()}`,
+      body: "Approve it or remove it.",
+    });
+  }
+  return out;
+}
+
+/** "HH:MM" on the person's clock. */
+function localClock(now: Date, timeZone: string | null): string {
+  try {
+    return new Intl.DateTimeFormat("en-GB", { timeZone: timeZone ?? "UTC", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(now);
+  } catch {
+    return new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(now);
+  }
+}
+
+export function inQuietHours(now: Date, start: string | null, end: string | null, timeZone: string | null): boolean {
+  if (!start || !end || start === end) return false;
+  const t = localClock(now, timeZone);
+  // A window like 22:00 to 07:00 runs past midnight.
+  return start < end ? t >= start && t < end : t >= start || t < end;
+}
+
+const ORDER: Step[] = ["notify", "urgent", ...RING_STEPS];
+
+/** One pass: sends whatever is due. Safe to run as often as you like, anywhere. */
+export async function runReach(now = new Date()): Promise<{ sent: number }> {
+  const items = await waitingItems(now);
+  if (!items.length) return { sent: 0 };
+  const users = new Map(
+    (await prisma.user.findMany({ where: { id: { in: [...new Set(items.map((i) => i.userId))] } } })).map((u) => [u.id, u]),
+  );
+  const agentRules = new Map(
+    (
+      await prisma.agent.findMany({
+        where: { id: { in: items.map((i) => i.agentId).filter((id): id is string => Boolean(id)) } },
+        select: { id: true, mayRing: true, muted: true },
+      })
+    ).map((a) => [a.id, a]),
+  );
+
+  let sent = 0;
+  for (const item of items) {
+    const user = users.get(item.userId);
+    if (!user) continue;
+    const agent = item.agentId ? agentRules.get(item.agentId) : undefined;
+    // A muted agent's requests stay in the app; nothing reaches the person about them.
+    if (agent?.muted) continue;
+
+    const waited = (now.getTime() - item.since.getTime()) / 60_000;
+    const quiet = inQuietHours(now, user.reachQuietStart, user.reachQuietEnd, user.timeZone);
+    const due = new Set<Step>();
+    if (waited >= user.reachNotifyAfter) due.add("notify");
+    if (waited >= user.reachUrgentAfter && !quiet) due.add("urgent");
+    // No daily cap: people use their agents for many things.
+    if (user.reachRing && (agent?.mayRing ?? true) && !quiet) {
+      ringTimes(user.reachRingEvery).forEach((at, i) => {
+        if (waited >= at) due.add(ringStep(i));
+      });
+    }
+    if (user.reachEmail && waited >= user.reachEmailAfter) due.add("email");
+    if (!due.size) continue;
+
+    // Record every due step; deliver only the most insistent new one, so a
+    // late run never sends a notification, an urgent alert and a ring at once.
+    const fresh: { step: Step; id: string }[] = [];
+    for (const step of due) {
+      const nudge = await prisma.nudge
+        .create({ data: { userId: item.userId, kind: item.kind, ref: item.ref, itemId: item.itemId, step, agentId: item.agentId } })
+        .catch((err) => {
+          if ((err as { code?: string }).code === "P2002") return null; // already done
+          throw err;
+        });
+      if (nudge) fresh.push({ step, id: nudge.id });
+    }
+    const top = fresh.filter((f) => f.step !== "email").sort((a, b) => ORDER.indexOf(b.step) - ORDER.indexOf(a.step))[0];
+    if (top) {
+      const delivered = await deliver(top.step, top.id, item);
+      await record(top.id, top.step, item, delivered);
+      sent++;
+    }
+    const email = fresh.find((f) => f.step === "email");
+    if (email) {
+      const delivered = await sendEmail({
+        to: user.email,
+        subject: item.title,
+        text: `${item.title}.\n\n${item.body}\n\nOpen the Assentry app, or go to ${webBase()}/dashboard, to answer.\n\nYou get this because you asked Assentry to email you when an agent is waiting on you. You can turn it off in the app's Settings.`,
+      })
+        .then(() => true)
+        .catch(() => false);
+      await record(email.id, "email", item, delivered);
+      sent++;
+    }
+  }
+  return { sent };
+}
+
+const webBase = () => (process.env.WEB_BASE_URL || "https://assentry.io").replace(/\/+$/, "");
+
+async function deliver(step: Step, nudgeId: string, item: Waiting): Promise<boolean> {
+  const devices = await prisma.device.findMany({ where: { userId: item.userId, appSession: { revokedAt: null } } });
+  const message: PushMessage = {
+    id: nudgeId,
+    kind: item.kind,
+    itemId: item.itemId,
+    title: item.title,
+    body: item.body,
+    agentName: item.agentName,
+  };
+  if (isRing(step)) return sendRing(devices, message);
+  return sendAlert(devices, message, step === "urgent");
+}
+
+async function record(nudgeId: string, step: Step, item: Waiting, delivered: boolean) {
+  await prisma.nudge.update({ where: { id: nudgeId }, data: { delivered } });
+  // Activity shows only what actually reached the person (people with no
+  // phone signed in would otherwise see a list of steps that went nowhere).
+  if (!delivered) return;
+  const said = isRing(step) ? "Rang your phone" : { notify: "Notified you", urgent: "Sent you an urgent alert", email: "Emailed you" }[step as "notify" | "urgent" | "email"];
+  await prisma.auditLog.create({
+    data: {
+      userId: item.userId,
+      agentId: item.agentId,
+      action: "reached_you",
+      result: "allowed",
+      reason: step,
+      metadata: { step, kind: item.kind, about: item.title, summary: `${said}: ${item.title}` },
+    },
+  });
+}
+
+/** Rings the system started for this person that still need an answer, newest first. */
+export async function activeRings(userId: string, now = new Date()) {
+  const rings = await prisma.nudge.findMany({
+    where: { userId, step: { in: [...RING_STEPS] }, answeredAt: null, createdAt: { gte: new Date(now.getTime() - RING_SHOWS_FOR_MS) } },
+    orderBy: { createdAt: "desc" },
+  });
+  if (!rings.length) return [];
+  const waiting = new Map((await waitingItems(now, userId)).map((w) => [`${w.kind}|${w.ref}`, w]));
+  // One ring per waiting thing: a late run can record a sign-in's rings together.
+  const seen = new Set<string>();
+  return rings
+    .filter((r) => !seen.has(`${r.kind}|${r.ref}`) && Boolean(seen.add(`${r.kind}|${r.ref}`)))
+    .map((r) => ({ ring: r, item: waiting.get(`${r.kind}|${r.ref}`) }))
+    .filter((x): x is { ring: (typeof rings)[number]; item: Waiting } => Boolean(x.item))
+    .map(({ ring, item }) => ({
+      id: ring.id,
+      kind: item.kind,
+      itemId: item.itemId,
+      title: item.title,
+      body: item.body,
+      agentName: item.agentName,
+      createdAt: ring.createdAt,
+    }));
+}
+
+export async function answerRing(userId: string, nudgeId: string): Promise<boolean> {
+  const ring = await prisma.nudge.findFirst({ where: { id: nudgeId, userId, step: { in: [...RING_STEPS] } } });
+  if (!ring) return false;
+  // Answering a ring answers the rings already sent about the same thing.
+  await prisma.nudge.updateMany({
+    where: { userId, kind: ring.kind, ref: ring.ref, step: { in: [...RING_STEPS] }, answeredAt: null },
+    data: { answeredAt: new Date() },
+  });
+  return true;
+}
