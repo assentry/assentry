@@ -4,8 +4,9 @@ import { issueCredentialForAgentGrant, listGrantsForAgent } from "../lib/agentAc
 import { approveSignIn } from "../lib/signIn";
 import type { MissingDetail } from "../lib/profile";
 import { listOpenRequests, suggestDetail } from "../lib/agentDetails";
+import { describeWait, waitForPerson } from "../lib/waitForPerson";
 
-// The MCP server an AI agent talks to once it's OAuth-connected: two tools,
+// The MCP server an AI agent talks to once it's OAuth-connected: its tools,
 // reached over the authenticated remote transport. One McpServer instance
 // per request (stateless mode), scoped to whichever agent the bearer token
 // resolved to.
@@ -40,6 +41,7 @@ export function buildMcpServerForAgent(agentId: string): McpServer {
         "Assentry only approves it if the code belongs to that verified domain. The site then signs you in by itself. " +
         CODE_SOURCE_RULE +
         "The first time the person's agents sign in to a site, the person allows it in the Assentry app; tell them when that's needed. " +
+        "Whenever you are told the person has been asked something, call wait_for_person: it returns the moment they answer, and tells you how to carry on. " +
         "Never type a credential, password or token into a website; with Assentry you never need to.",
     }
   );
@@ -92,7 +94,7 @@ export function buildMcpServerForAgent(agentId: string): McpServer {
             ? `${siteDomain} isn't a participating site with a verified domain, so there's no credential for it.`
             : outcome.error === "awaiting_person"
               ? `This is the first time for "${outcome.siteName}" (${outcome.site}): the person needs to allow this site ` +
-                "in the Assentry app (Activity) first. Tell them, then call get_credential again."
+                "in the Assentry app (Activity) first. Tell them, call wait_for_person (it returns the moment they answer), then call get_credential again."
               : outcome.error.replace(/_/g, " ");
         return { isError: true, content: [{ type: "text" as const, text }] };
       }
@@ -176,7 +178,8 @@ export function buildMcpServerForAgent(agentId: string): McpServer {
                 "browser tab, open " +
                 `${handoffUrl(outcome.siteDomain, outcome.collectSecret)} ` +
                 "and go back to the page you were on; the sign-in cannot complete without it. Once they allow the " +
-                "site, the page signs you in by itself within a few seconds; within 10 minutes, or reload for a new code after that.",
+                "site, the page signs you in by itself within a few seconds; within 10 minutes, or reload for a new code after that. " +
+                "Call wait_for_person to know the moment they answer.",
             },
           ],
         };
@@ -211,7 +214,8 @@ export function buildMcpServerForAgent(agentId: string): McpServer {
         "List details that participating sites have asked the person for and that aren't available yet: each " +
         "with the site, key, label, type and whether it's required. The person has been notified in the Assentry app. " +
         "If you already know an answer for certain from your conversations with the person, you may suggest it " +
-        "with suggest_detail; the person confirms it before any site sees it.",
+        "with suggest_detail; the person confirms it before any site sees it. Call wait_for_person to know the moment " +
+        "they answer; the site fetches the details itself when you carry on.",
     },
     async () => {
       const requests = await listOpenRequests(agentId);
@@ -224,6 +228,21 @@ export function buildMcpServerForAgent(agentId: string): McpServer {
         ],
       };
     }
+  );
+
+  server.registerTool(
+    "wait_for_person",
+    {
+      title: "Wait for the person to answer",
+      annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
+      description:
+        "Waits until the person answers something you're waiting on: allowing or declining a site you're signing in " +
+        "to, providing or dismissing a detail a site asked for, or approving or removing your suggestion. Returns the " +
+        "moment they answer (up to about 45 seconds; call it again to keep waiting) and says how to carry on. When a " +
+        "detail was provided, retry the step on the site: it fetches the details itself. Returns at once if nothing is waiting.",
+      inputSchema: {},
+    },
+    async () => ({ content: [{ type: "text" as const, text: describeWait(await waitForPerson(agentId)) }] }),
   );
 
   server.registerTool(
@@ -265,6 +284,7 @@ function describeMissing(missing: MissingDetail[]): string {
     .join("; ");
   return (
     `Not available to this site yet: ${list}. The person has been asked in the Assentry app. ` +
-    "If you know any of these for certain, you can suggest them with suggest_detail for the person to confirm."
+    "If you know any of these for certain, you can suggest them with suggest_detail for the person to confirm. " +
+    "Then call wait_for_person: it returns the moment the person provides them, and the site fetches them itself when you carry on."
   );
 }

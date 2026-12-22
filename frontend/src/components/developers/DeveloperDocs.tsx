@@ -529,6 +529,8 @@ Link: </.well-known/assentry.json>; rel="assentry-agent-discovery"
               For anything not in the list, add your own detail in the console: a key (e.g. <C>membership_number</C>),
               a label and one of the types above. Your custom details are only ever shared with your site, and when a
               person&apos;s agent signs in without one you marked required, Assentry asks the person to fill it in.
+              The moment they do, their agent is told to carry on, and your next <C>getProfile</C> call returns it, so
+              read details with <C>getProfile</C> when you need them rather than keeping the first answer.
             </P>
           </div>
 

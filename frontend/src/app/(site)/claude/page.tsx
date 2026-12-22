@@ -18,6 +18,11 @@ const TOOLS: [string, string, string][] = [
   ],
   ["List details sites have asked for", "list_requested_details", "Shows which of your details a site has asked for. Reads only."],
   [
+    "Wait for the person to answer",
+    "wait_for_person",
+    "Lets Claude know the moment you answer in the Assentry app, so it carries on straight away. Reads only.",
+  ],
+  [
     "Suggest a detail for the person to confirm",
     "suggest_detail",
     "Lets Claude suggest a detail for your profile. Nothing is saved or shared until you confirm it.",
