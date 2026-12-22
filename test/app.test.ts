@@ -124,11 +124,12 @@ describe("reaching the person", () => {
     expect(await prisma.nudge.count()).toBe(before);
   });
 
-  it("rings only when the person turned it on, outside quiet hours, for agents allowed to, a few times a day at most", async () => {
+  it("rings only when the person turned it on, outside quiet hours, for agents allowed to", async () => {
     const { person, phone, agent, wait } = await setup({ ring: true });
     await wait(30);
     await runReach();
-    expect(await steps(person.id)).toEqual(["notify", "ring", "urgent"]);
+    // A late run records every sign-in ring that was due; only one goes out.
+    expect(await steps(person.id)).toEqual(["notify", "ring", "ring2", "ring3", "ring4", "urgent"]);
     // Only the most insistent new step goes out.
     const rings = await api().get("/me/rings").set(as(phone.token));
     expect(rings.body.rings).toHaveLength(1);
@@ -154,6 +155,43 @@ describe("reaching the person", () => {
     expect(await steps(person.id)).toEqual(["notify"]);
   });
 
+  it("rings a minute in, then every 1, 2, 3 or 5 minutes until 10 minutes, while the sign-in page still waits", async () => {
+    for (const [every, times] of [
+      [1, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]],
+      [2, [1, 3, 5, 7, 9]],
+      [3, [1, 4, 7, 10]],
+      [5, [1, 6]],
+    ] as [number, number[]][]) {
+      const { person, wait } = await setup({ ring: true, ringEvery: every });
+      const site = await wait(0);
+      const rang: number[] = [];
+      for (let min = 0; min <= 30; min++) {
+        const before = await prisma.nudge.count({ where: { userId: person.id, step: { startsWith: "ring" } } });
+        await runReach(new Date(site.requestedAt.getTime() + min * 60_000 + 1000));
+        const after = await prisma.nudge.count({ where: { userId: person.id, step: { startsWith: "ring" } } });
+        if (after > before) rang.push(min);
+      }
+      expect([every, rang]).toEqual([every, times]);
+    }
+  });
+
+  it("detail requests and suggestions ring on the same schedule; the default is every 3 minutes", async () => {
+    const { person, agent } = await setup({ ring: true });
+    const v = await prisma.profileValue.create({
+      data: { userId: person.id, key: "name", value: "Jo", source: "agent", status: "suggested", agentId: agent.id },
+    });
+    for (const min of [0, 1, 2, 4, 7, 10, 13, 40]) await runReach(new Date(v.updatedAt.getTime() + min * 60_000 + 1000));
+    const steps = await prisma.nudge.findMany({ where: { userId: person.id, step: { startsWith: "ring" } }, orderBy: { createdAt: "asc" } });
+    expect(steps.map((n) => n.step)).toEqual(["ring", "ring2", "ring3", "ring4"]);
+  });
+
+  it("only offers ringing every 1, 2, 3 or 5 minutes", async () => {
+    const { phone } = await setup();
+    expect((await api().get("/me/reach").set(as(phone.token))).body).toMatchObject({ ringEvery: 3, ringEveryChoices: [1, 2, 3, 5] });
+    expect((await api().put("/me/reach").set(as(phone.token)).send({ ringEvery: 4 })).status).toBe(400);
+    expect((await api().put("/me/reach").set(as(phone.token)).send({ ringEvery: 5 })).body.ringEvery).toBe(5);
+  });
+
   it("a site's request follows the rules for the agent that signed in to it: muted stays quiet, no ring when it may not", async () => {
     const person = await signUpUser();
     const phone = await appLogin(person.email);
@@ -172,7 +210,7 @@ describe("reaching the person", () => {
     const later = new Date();
 
     await runReach(later);
-    expect(await steps(person.id)).toEqual(["notify", "ring", "urgent"]);
+    expect(await steps(person.id)).toEqual(["notify", "ring", "ring2", "ring3", "ring4", "urgent"]);
 
     await prisma.nudge.deleteMany({});
     await api().put("/me/reach").set(as(phone.token)).send({ agents: [{ id: agent.id, mayRing: false }] });

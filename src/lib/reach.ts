@@ -19,7 +19,32 @@ import { sendAlert, sendRing, type PushMessage } from "./push";
 // steps simply stop.
 
 export type WaitingKind = "site" | "request" | "suggestion";
-export type Step = "notify" | "urgent" | "ring" | "email";
+/** The first ring is "ring", later ones "ring2", "ring3" and so on, each recorded once. */
+export type RingStep = "ring" | `ring${number}`;
+export type Step = "notify" | "urgent" | RingStep | "email";
+
+/**
+ * Ringing, for anything waiting on the person: the first ring a minute in, then
+ * every 1, 2, 3 or 5 minutes (their choice, 3 unless changed) until 10 minutes,
+ * which is as long as a site's sign-in page waits (lib/signIn.ts), so every ring
+ * comes while answering it still lets the agent carry on.
+ */
+export const FIRST_RING_MIN = 1;
+export const RING_UNTIL_MIN = 10;
+export const RING_EVERY_CHOICES = [1, 2, 3, 5] as const;
+
+/** The minutes, after something began waiting, at which it rings. */
+export function ringTimes(every: number): number[] {
+  const step = Math.max(1, every);
+  const out: number[] = [];
+  for (let t = FIRST_RING_MIN; t <= RING_UNTIL_MIN; t += step) out.push(t);
+  return out;
+}
+
+const ringStep = (i: number): RingStep => (i === 0 ? "ring" : `ring${i + 1}`);
+/** Every ring step there can be (the most rings: one a minute). */
+const RING_STEPS: RingStep[] = ringTimes(1).map((_, i) => ringStep(i));
+const isRing = (step: string) => step.startsWith("ring");
 
 export interface Waiting {
   kind: WaitingKind;
@@ -135,7 +160,7 @@ export function inQuietHours(now: Date, start: string | null, end: string | null
   return start < end ? t >= start && t < end : t >= start || t < end;
 }
 
-const ORDER: Step[] = ["notify", "urgent", "ring"];
+const ORDER: Step[] = ["notify", "urgent", ...RING_STEPS];
 
 /** One pass: sends whatever is due. Safe to run as often as you like, anywhere. */
 export async function runReach(now = new Date()): Promise<{ sent: number }> {
@@ -166,9 +191,11 @@ export async function runReach(now = new Date()): Promise<{ sent: number }> {
     const due = new Set<Step>();
     if (waited >= user.reachNotifyAfter) due.add("notify");
     if (waited >= user.reachUrgentAfter && !quiet) due.add("urgent");
-    if (user.reachRing && (agent?.mayRing ?? true) && waited >= user.reachRingAfter && !quiet) {
-      // No daily cap: people use their agents for many things. Each waiting item still rings once.
-      due.add("ring");
+    // No daily cap: people use their agents for many things.
+    if (user.reachRing && (agent?.mayRing ?? true) && !quiet) {
+      ringTimes(user.reachRingEvery).forEach((at, i) => {
+        if (waited >= at) due.add(ringStep(i));
+      });
     }
     if (user.reachEmail && waited >= user.reachEmailAfter) due.add("email");
     if (!due.size) continue;
@@ -219,7 +246,7 @@ async function deliver(step: Step, nudgeId: string, item: Waiting): Promise<bool
     body: item.body,
     agentName: item.agentName,
   };
-  if (step === "ring") return sendRing(devices, message);
+  if (isRing(step)) return sendRing(devices, message);
   return sendAlert(devices, message, step === "urgent");
 }
 
@@ -228,7 +255,7 @@ async function record(nudgeId: string, step: Step, item: Waiting, delivered: boo
   // Activity shows only what actually reached the person (people with no
   // phone signed in would otherwise see a list of steps that went nowhere).
   if (!delivered) return;
-  const said = { notify: "Notified you", urgent: "Sent you an urgent alert", ring: "Rang your phone", email: "Emailed you" }[step];
+  const said = isRing(step) ? "Rang your phone" : { notify: "Notified you", urgent: "Sent you an urgent alert", email: "Emailed you" }[step as "notify" | "urgent" | "email"];
   await prisma.auditLog.create({
     data: {
       userId: item.userId,
@@ -244,12 +271,15 @@ async function record(nudgeId: string, step: Step, item: Waiting, delivered: boo
 /** Rings the system started for this person that still need an answer, newest first. */
 export async function activeRings(userId: string, now = new Date()) {
   const rings = await prisma.nudge.findMany({
-    where: { userId, step: "ring", answeredAt: null, createdAt: { gte: new Date(now.getTime() - RING_SHOWS_FOR_MS) } },
+    where: { userId, step: { in: [...RING_STEPS] }, answeredAt: null, createdAt: { gte: new Date(now.getTime() - RING_SHOWS_FOR_MS) } },
     orderBy: { createdAt: "desc" },
   });
   if (!rings.length) return [];
   const waiting = new Map((await waitingItems(now, userId)).map((w) => [`${w.kind}|${w.ref}`, w]));
+  // One ring per waiting thing: a late run can record a sign-in's rings together.
+  const seen = new Set<string>();
   return rings
+    .filter((r) => !seen.has(`${r.kind}|${r.ref}`) && Boolean(seen.add(`${r.kind}|${r.ref}`)))
     .map((r) => ({ ring: r, item: waiting.get(`${r.kind}|${r.ref}`) }))
     .filter((x): x is { ring: (typeof rings)[number]; item: Waiting } => Boolean(x.item))
     .map(({ ring, item }) => ({
@@ -264,6 +294,12 @@ export async function activeRings(userId: string, now = new Date()) {
 }
 
 export async function answerRing(userId: string, nudgeId: string): Promise<boolean> {
-  const r = await prisma.nudge.updateMany({ where: { id: nudgeId, userId, step: "ring" }, data: { answeredAt: new Date() } });
-  return r.count > 0;
+  const ring = await prisma.nudge.findFirst({ where: { id: nudgeId, userId, step: { in: [...RING_STEPS] } } });
+  if (!ring) return false;
+  // Answering a ring answers the rings already sent about the same thing.
+  await prisma.nudge.updateMany({
+    where: { userId, kind: ring.kind, ref: ring.ref, step: { in: [...RING_STEPS] }, answeredAt: null },
+    data: { answeredAt: new Date() },
+  });
+  return true;
 }

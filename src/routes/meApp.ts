@@ -3,7 +3,7 @@ import { Router } from "express";
 import { z } from "zod";
 import { prisma } from "../lib/prisma";
 import { deleteFile, publicBaseUrl } from "../lib/profile";
-import { activeRings, answerRing } from "../lib/reach";
+import { activeRings, answerRing, RING_EVERY_CHOICES } from "../lib/reach";
 import { passwordMatches } from "../lib/security";
 import { contentMatchesType, storage } from "../lib/storage";
 import { AuthedRequest, requireUser } from "../lib/userAuth";
@@ -135,7 +135,7 @@ meAppRouter.put("/reach", async (req: AuthedRequest, res) => {
       notifyAfter: minutes.optional(),
       urgentAfter: minutes.optional(),
       ring: z.boolean().optional(),
-      ringAfter: minutes.optional(),
+      ringEvery: z.number().int().refine((n) => (RING_EVERY_CHOICES as readonly number[]).includes(n)).optional(),
       email: z.boolean().optional(),
       emailAfter: minutes.optional(),
       quietStart: clock.nullable().optional(),
@@ -149,7 +149,6 @@ meAppRouter.put("/reach", async (req: AuthedRequest, res) => {
   // Each step comes after the one before it.
   const notifyAfter = d.notifyAfter ?? current.reachNotifyAfter;
   const urgentAfter = Math.max(d.urgentAfter ?? current.reachUrgentAfter, notifyAfter);
-  const ringAfter = Math.max(d.ringAfter ?? current.reachRingAfter, urgentAfter);
   const emailAfter = d.emailAfter ?? current.reachEmailAfter;
   const quietStart = d.quietStart === undefined ? current.reachQuietStart : d.quietStart;
   const quietEnd = d.quietEnd === undefined ? current.reachQuietEnd : d.quietEnd;
@@ -160,7 +159,7 @@ meAppRouter.put("/reach", async (req: AuthedRequest, res) => {
       reachNotifyAfter: notifyAfter,
       reachUrgentAfter: urgentAfter,
       reachRing: d.ring ?? current.reachRing,
-      reachRingAfter: ringAfter,
+      reachRingEvery: d.ringEvery ?? current.reachRingEvery,
       reachEmail: d.email ?? current.reachEmail,
       reachEmailAfter: emailAfter,
       reachQuietStart: quietStart,
@@ -189,7 +188,8 @@ async function reachView(userId: string) {
     notifyAfter: u.reachNotifyAfter,
     urgentAfter: u.reachUrgentAfter,
     ring: u.reachRing,
-    ringAfter: u.reachRingAfter,
+    ringEvery: u.reachRingEvery,
+    ringEveryChoices: RING_EVERY_CHOICES,
     email: u.reachEmail,
     emailAfter: u.reachEmailAfter,
     quietStart: u.reachQuietStart,

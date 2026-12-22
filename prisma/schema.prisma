@@ -33,7 +33,7 @@ model User {
   reachNotifyAfter  Int     @default(1)
   reachUrgentAfter  Int     @default(10)
   reachRing         Boolean @default(false)
-  reachRingAfter    Int     @default(20)
+  reachRingEvery    Int     @default(3)
   reachEmail        Boolean @default(false)
   reachEmailAfter   Int     @default(60)
   reachQuietStart   String?
