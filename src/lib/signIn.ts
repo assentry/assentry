@@ -3,6 +3,7 @@ import { issueCredential } from "./credential";
 import { normaliseDomain } from "./domain";
 import { pairwiseAgentId, pairwiseUserId } from "./pairwise";
 import { requestMissingDetails, type MissingDetail } from "./profile";
+import { logAgentAttempt } from "./agentAttempt";
 import { askPersonForPermission } from "./permissionRequest";
 import { prisma } from "./prisma";
 import { askPersonAboutSite, siteStatus } from "./siteApproval";
@@ -170,9 +171,31 @@ async function holdForPermission(
 /**
  * The agent approves a site's sign-in code through its own Assentry
  * connection. This is what ties the request to a person: whichever agent
- * approves it, with which of that agent's grants.
+ * approves it, with which of that agent's grants. An attempt refused is logged
+ * for the person to see (a held one is logged as the held sign-in).
  */
 export async function approveSignIn(
+  agentId: string,
+  rawCode: string,
+  siteDomain: string,
+  grantId?: string
+): Promise<ApproveOutcome> {
+  const outcome = await approve(agentId, rawCode, siteDomain, grantId);
+  if (!outcome.ok) {
+    const request = await prisma.signInRequest.findUnique({
+      where: { codeHash: hashCode(normaliseCode(rawCode)) },
+      select: { partnerId: true },
+    });
+    await logAgentAttempt(agentId, "sign_in", outcome.error, {
+      partnerId: request?.partnerId ?? null,
+      grantId: grantId ?? null,
+      siteDomain: normaliseDomain(siteDomain) || siteDomain,
+    });
+  }
+  return outcome;
+}
+
+async function approve(
   agentId: string,
   rawCode: string,
   siteDomain: string,

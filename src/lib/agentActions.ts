@@ -1,5 +1,6 @@
 import { issueCredential } from "./credential";
 import { normaliseDomain } from "./domain";
+import { logAgentAttempt } from "./agentAttempt";
 import { askPersonForPermission } from "./permissionRequest";
 import { prisma } from "./prisma";
 import { askPersonAboutSite } from "./siteApproval";
@@ -42,6 +43,25 @@ export type CredentialOutcome =
  * participating site (by its verified domain): it's refused anywhere else.
  */
 export async function issueCredentialForAgentGrant(
+  agentId: string,
+  grantId: string,
+  siteDomain: string
+): Promise<CredentialOutcome> {
+  const outcome = await issueCredentialFor(agentId, grantId, siteDomain);
+  // Not issued: logged for the person to see, refused or waiting on them.
+  if (!outcome.ok) {
+    const domain = normaliseDomain(siteDomain);
+    const site = domain ? await prisma.partner.findFirst({ where: { domain }, select: { id: true } }) : null;
+    await logAgentAttempt(agentId, "pass", outcome.error === "awaiting_person" ? "awaiting_site" : outcome.error, {
+      partnerId: site?.id ?? null,
+      grantId,
+      siteDomain: domain || siteDomain,
+    });
+  }
+  return outcome;
+}
+
+async function issueCredentialFor(
   agentId: string,
   grantId: string,
   siteDomain: string
