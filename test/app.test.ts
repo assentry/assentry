@@ -206,7 +206,7 @@ describe("reaching the person", () => {
     await requestMissingDetails(partner, grant);
     const request = await prisma.fieldRequest.findFirstOrThrow({ where: { userId: person.id } });
     expect(request.agentId).toBe(agent.id);
-    await prisma.fieldRequest.update({ where: { id: request.id }, data: { createdAt: new Date(Date.now() - 30 * 60_000) } });
+    await prisma.fieldRequest.update({ where: { id: request.id }, data: { requestedAt: new Date(Date.now() - 30 * 60_000) } });
     const later = new Date();
 
     await runReach(later);

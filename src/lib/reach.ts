@@ -78,7 +78,7 @@ export async function waitingItems(now: Date, userId?: string): Promise<Waiting[
       include: { partner: { select: { name: true, domain: true } } },
     }),
     prisma.fieldRequest.findMany({
-      where: { ...who, resolvedAt: null, createdAt: { gte: since }, partner: { revokedAt: null } },
+      where: { ...who, resolvedAt: null, requestedAt: { gte: since }, partner: { revokedAt: null } },
       include: { partner: { select: { name: true } } },
     }),
     prisma.profileValue.findMany({ where: { ...who, status: "suggested", updatedAt: { gte: since } } }),
@@ -124,11 +124,11 @@ export async function waitingItems(now: Date, userId?: string): Promise<Waiting[
     out.push({
       kind: "request",
       itemId: r.id,
-      ref: `${r.id}:${r.createdAt.getTime()}`,
+      ref: `${r.id}:${r.requestedAt.getTime()}`,
       userId: r.userId,
       agentId: agent?.id ?? null,
       agentName: agentName(agent),
-      since: r.createdAt,
+      since: r.requestedAt,
       title: `${r.partner.name} asks for your ${def.label.toLowerCase()}`,
       body: r.required ? "Your agent needs it to carry on." : "Add it if you'd like to share it.",
     });

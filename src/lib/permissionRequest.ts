@@ -20,9 +20,10 @@ export async function pendingPermissionRequest(agentId: string, now = new Date()
 }
 
 /**
- * Asks the person to renew (or set up) this agent's permission. Asking again
- * while it's already waiting keeps the original time, so its rings carry on
- * rather than starting over; it does point at the newest held sign-in.
+ * Asks the person to renew (or set up) this agent's permission. Every attempt
+ * is its own ask: asking again while an earlier one is still waiting starts the
+ * clock afresh, so this attempt gets its own notification and rings, whatever
+ * became of the earlier ones. It points at the newest held sign-in.
  */
 export async function askPersonForPermission(
   userId: string,
@@ -50,6 +51,7 @@ export async function askPersonForPermission(
     return prisma.permissionRequest.update({
       where: { id: pending.id },
       data: {
+        requestedAt: now,
         ...(opts.partnerId ? { partnerId: opts.partnerId } : {}),
         ...(opts.signInRequestId ? { signInRequestId: opts.signInRequestId } : {}),
       },

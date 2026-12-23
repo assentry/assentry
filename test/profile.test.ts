@@ -86,6 +86,19 @@ describe("what a site receives", () => {
     expect((await profile(site.apiKey, credential, ["phone_number"])).profile).toEqual({ phone_number: "+14155550000" });
   });
 
+  it("each sign-in that asks for a missing detail is its own ask, reached afresh", async () => {
+    const dev = await signUpDeveloper();
+    const site = await createSite(dev.token, undefined, [{ key: "job_title" }]);
+    const { user, agent } = await person([]);
+    await signIn(site, agent.id);
+    const first = await prisma.fieldRequest.findFirstOrThrow({ where: { userId: user.id, partnerId: site.id } });
+    await new Promise((r) => setTimeout(r, 50));
+    await signIn(site, agent.id);
+    const again = await prisma.fieldRequest.findFirstOrThrow({ where: { userId: user.id, partnerId: site.id } });
+    expect(again.id).toBe(first.id);
+    expect(again.requestedAt.getTime()).toBeGreaterThan(first.requestedAt.getTime());
+  });
+
   it("filling in a missing detail a site asked for shares it with that site (as the app says)", async () => {
     const dev = await signUpDeveloper();
     const site = await createSite(dev.token, undefined, [{ key: "job_title" }]);
