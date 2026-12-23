@@ -291,7 +291,8 @@ async function record(nudgeId: string, step: Step, item: Waiting, delivered: boo
       action: "reached_you",
       result: "allowed",
       reason: step,
-      metadata: { step, kind: item.kind, about: item.title, summary: `${said}: ${item.title}` },
+      // itemId lets the person's Notifications open the thing it was about.
+      metadata: { step, kind: item.kind, itemId: item.itemId, about: item.title, summary: `${said}: ${item.title}` },
     },
   });
 }
