@@ -268,7 +268,7 @@ export async function requestMissingDetails(partner: Partner, grant: Grant): Pro
       await prisma.fieldRequest.upsert({
         where: { userId_partnerId_key: { userId: grant.userId, partnerId: partner.id, key: pKey } },
         create: { userId: grant.userId, partnerId: partner.id, key: pKey, required: decl.required, agentId: grant.agentId },
-        update: { required: decl.required, resolvedAt: null, agentId: grant.agentId },
+        update: { required: decl.required, resolvedAt: null, agentId: grant.agentId, requestedAt: new Date() },
       });
       continue;
     }
@@ -286,7 +286,7 @@ export async function requestMissingDetails(partner: Partner, grant: Grant): Pro
         await prisma.fieldRequest.upsert({
           where: { userId_partnerId_key: { userId: grant.userId, partnerId: partner.id, key: pKey } },
           create: { userId: grant.userId, partnerId: partner.id, key: pKey, required: decl.required, agentId: grant.agentId },
-          update: { required: decl.required, agentId: grant.agentId },
+          update: { required: decl.required, agentId: grant.agentId, requestedAt: new Date() },
         });
       }
     }

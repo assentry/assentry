@@ -116,7 +116,7 @@ describe("an agent without an active permission asks the person instead of faili
     expect((await collect(site.apiKey, requestId, approved.collectSecret)).status).toBe("approved");
   });
 
-  it("asking again while it's waiting doesn't restart it, and a pass fetched directly asks too", async () => {
+  it("asking again while it's waiting starts it afresh, so each attempt is reached on its own, and a pass fetched directly asks too", async () => {
     const { agent, grant, site } = await setup();
     const first = await issueCredentialForAgentGrant(agent.id, grant.id, site.domain);
     expect(first).toMatchObject({ ok: false, error: "awaiting_permission" });
@@ -126,7 +126,7 @@ describe("an agent without an active permission asks the person instead of faili
     const { code } = await startCode(site.apiKey);
     await approveSignIn(agent.id, code, site.domain);
     const again = await prisma.permissionRequest.findUniqueOrThrow({ where: { agentId: agent.id } });
-    expect(again.requestedAt.getTime()).toBe(asked.requestedAt.getTime());
+    expect(again.requestedAt.getTime()).toBeGreaterThan(asked.requestedAt.getTime());
     expect(await prisma.permissionRequest.count()).toBe(1);
   });
 

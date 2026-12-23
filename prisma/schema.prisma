@@ -101,9 +101,12 @@ model FieldRequest {
   required   Boolean
   // The agent whose sign-in made the site ask, so the person's rules for that
   // agent (muted, may ring) cover the request too (lib/reach.ts).
-  agentId    String?
-  createdAt  DateTime  @default(now())
-  resolvedAt DateTime?
+  agentId     String?
+  createdAt   DateTime  @default(now())
+  // When it was last asked. Every sign-in that asks again resets it, so each
+  // attempt is reached on its own (lib/reach.ts times from this).
+  requestedAt DateTime  @default(now())
+  resolvedAt  DateTime?
 
   @@unique([userId, partnerId, key])
 }
