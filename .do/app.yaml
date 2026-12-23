@@ -1,0 +1,64 @@
+# The API (api.assentry.io) on DigitalOcean App Platform: one always-on server,
+# so the reaching-you job runs by itself every 15 seconds (src/index.ts).
+# Pushing to main deploys it. The website stays where it is.
+#
+# Secret values are never kept here: they're entered in the app's settings.
+name: assentry-api
+# Next to the database (Ohio).
+region: nyc
+services:
+  - name: api
+    github:
+      repo: assentry/assentry
+      branch: main
+      deploy_on_push: true
+    source_dir: /
+    environment_slug: node-js
+    # Database changes are applied before the new version starts, as before. The
+    # Prisma tool is pinned to the client's version, so a cleanup step in the build
+    # can never swap in another one.
+    build_command: P=$(node -p "require('@prisma/client/package.json').version") && npx prisma@$P generate && npm run build && DATABASE_URL="$DIRECT_URL" npx prisma@$P migrate deploy
+    run_command: npm start
+    http_port: 8080
+    # Exactly one copy: two would both run the reaching-you job.
+    instance_count: 1
+    instance_size_slug: apps-s-1vcpu-0.5gb
+    health_check:
+      http_path: /health
+    routes:
+      - path: /
+    envs:
+      # Only while running: at build time it would skip the build tools.
+      - key: NODE_ENV
+        value: production
+        scope: RUN_TIME
+      - key: PUBLIC_BASE_URL
+        value: https://api.assentry.io
+        scope: RUN_TIME
+      - key: WEB_BASE_URL
+        value: https://assentry.io
+        scope: RUN_TIME
+      - key: DATABASE_URL
+        type: SECRET
+        scope: RUN_AND_BUILD_TIME
+      - key: DIRECT_URL
+        type: SECRET
+        scope: RUN_AND_BUILD_TIME
+      - key: JWT_SECRET
+        type: SECRET
+        scope: RUN_TIME
+      # Apple push, for notifications and rings on iPhone.
+      - key: APNS_KEY
+        type: SECRET
+        scope: RUN_TIME
+      - key: APNS_KEY_ID
+        scope: RUN_TIME
+      - key: APNS_TEAM_ID
+        value: ZJ53W773VW
+        scope: RUN_TIME
+      - key: APNS_BUNDLE_ID
+        value: io.assentry.app
+        scope: RUN_TIME
+domains:
+  - domain: api.assentry.io
+    type: PRIMARY
