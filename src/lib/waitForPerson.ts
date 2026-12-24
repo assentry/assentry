@@ -1,6 +1,6 @@
 import { fieldDefFor } from "./profile";
 import { prisma } from "./prisma";
-import { AWAITING_PERSON_TTL_MS } from "./signIn";
+import { ASK_TTL_MS } from "./askWindow";
 
 // How an agent learns, the moment it happens, that the person answered.
 //
@@ -211,8 +211,10 @@ async function secondsLeft(agentId: string, userId: string, now: Date): Promise<
   }
   // A site the person has to allow holds its code for the same window, counted
   // from when they were asked (lib/signIn.ts extends the code at that moment).
-  for (const s of sites) deadlines.push(s.requestedAt.getTime() + AWAITING_PERSON_TTL_MS);
-  const soonest = deadlines.filter((d) => d > now.getTime()).sort((a, b) => a - b)[0];
+  for (const s of sites) deadlines.push(s.requestedAt.getTime() + ASK_TTL_MS);
+  // A deadline already passed is reported as gone (zero or less), not hidden:
+  // an agent that has run out of time needs to hear so, not keep asking.
+  const soonest = deadlines.sort((a, b) => a - b)[0];
   return soonest === undefined ? null : Math.round((soonest - now.getTime()) / 1000);
 }
 
@@ -236,7 +238,10 @@ export function describeWait(result: WaitResult): string {
       "and stopping is the only way the answer gets missed: nothing will reach you once you stop asking. " +
       (left === null
         ? "Keep calling until it says they answered."
-        : `Keep calling until it says they answered, or until the ${leftInWords(left)} they have left runs out.`)
+        : left <= 0
+          ? "Their time to answer has run out, so this ask is dead and answering it now would do nothing. " +
+            "Stop waiting and start again: sign in afresh, which asks them again."
+          : `Keep calling until it says they answered, or until the ${leftInWords(left)} they have left runs out.`)
     );
   }
   const lines = result.answers.map((a) => {

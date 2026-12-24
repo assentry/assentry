@@ -6,6 +6,7 @@ import { requestMissingDetails, type MissingDetail } from "./profile";
 import { logAgentAttempt } from "./agentAttempt";
 import { askPersonForPermission } from "./permissionRequest";
 import { prisma } from "./prisma";
+import { ASK_TTL_MS } from "./askWindow";
 import { askPersonAboutSite, siteStatus } from "./siteApproval";
 
 // Codes are copied by agents, never typed by people, so they're long and
@@ -16,9 +17,9 @@ const PREFIX = "asq_";
 const ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ";
 const CODE_LENGTH = 52;
 const SIGN_IN_TTL_MS = 5 * 60 * 1000;
-// When the person first has to allow the site in the app, the code waits longer.
-// wait_for_person tells the agent how much of this it has left.
-export const AWAITING_PERSON_TTL_MS = 10 * 60 * 1000;
+// When the person first has to allow the site in the app, the code waits as long
+// as the ask it is held for (lib/askWindow.ts), so the code and the ask die together.
+const AWAITING_PERSON_TTL_MS = ASK_TTL_MS;
 // A request approved just before it expired can still be collected briefly.
 const COLLECT_GRACE_MS = 60 * 1000;
 
