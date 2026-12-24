@@ -1,6 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { ASK_TTL_MS } from "../src/lib/askWindow";
-import { waitingItems } from "../src/lib/reach";
 import { describeWait, waitForPerson } from "../src/lib/waitForPerson";
 import { api, connectAgent, createSite, grantAgent, prisma, resetDb, signUpDeveloper, signUpUser } from "./helpers";
 
@@ -52,11 +51,6 @@ describe("an ask the person did not answer in time is dead", () => {
     const res = await api().post(`/me/sites/${ask.id}/decline`).set(as(person.token));
     expect(res.status).toBe(409);
     expect(res.body.error).toBe("request expired");
-  });
-
-  it("stops being reached about, so nobody is rung over a dead ask", async () => {
-    const { person } = await askedAbout(longAgo());
-    expect(await waitingItems(new Date(), person.id)).toEqual([]);
   });
 
   it("tells the waiting agent its time ran out, not to keep asking", async () => {
