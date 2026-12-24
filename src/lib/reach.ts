@@ -1,4 +1,3 @@
-import { ASK_TTL_MS } from "./askWindow";
 import { sendEmail } from "./mailer";
 import { prisma } from "./prisma";
 import { fieldDefFor } from "./profile";
@@ -72,23 +71,19 @@ const agentName = (a: { label: string | null; platform: string } | null | undefi
 /** Everything agents are waiting on, for one person or for everyone. */
 export async function waitingItems(now: Date, userId?: string): Promise<Waiting[]> {
   const since = new Date(now.getTime() - WINDOW_MS);
-  // An ask an agent is holding a sign-in for stops being answerable when that
-  // sign-in dies, so there is nothing left to reach anyone about. A suggestion
-  // holds nothing and waits in the app for as long as it takes.
-  const answerable = new Date(now.getTime() - ASK_TTL_MS);
   const who = userId ? { userId } : {};
   const [sites, requests, suggestions, permissions] = await Promise.all([
     prisma.siteApproval.findMany({
-      where: { ...who, allowedAt: null, declinedAt: null, requestedAt: { gte: answerable }, partner: { revokedAt: null } },
+      where: { ...who, allowedAt: null, declinedAt: null, requestedAt: { gte: since }, partner: { revokedAt: null } },
       include: { partner: { select: { name: true, domain: true } } },
     }),
     prisma.fieldRequest.findMany({
-      where: { ...who, resolvedAt: null, requestedAt: { gte: answerable }, partner: { revokedAt: null } },
+      where: { ...who, resolvedAt: null, requestedAt: { gte: since }, partner: { revokedAt: null } },
       include: { partner: { select: { name: true } } },
     }),
     prisma.profileValue.findMany({ where: { ...who, status: "suggested", updatedAt: { gte: since } } }),
     prisma.permissionRequest.findMany({
-      where: { ...who, answeredAt: null, declinedAt: null, requestedAt: { gte: answerable } },
+      where: { ...who, answeredAt: null, declinedAt: null, requestedAt: { gte: since } },
       include: { partner: { select: { name: true } } },
     }),
   ]);
