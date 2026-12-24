@@ -17,7 +17,8 @@ const ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ";
 const CODE_LENGTH = 52;
 const SIGN_IN_TTL_MS = 5 * 60 * 1000;
 // When the person first has to allow the site in the app, the code waits longer.
-const AWAITING_PERSON_TTL_MS = 10 * 60 * 1000;
+// wait_for_person tells the agent how much of this it has left.
+export const AWAITING_PERSON_TTL_MS = 10 * 60 * 1000;
 // A request approved just before it expired can still be collected briefly.
 const COLLECT_GRACE_MS = 60 * 1000;
 

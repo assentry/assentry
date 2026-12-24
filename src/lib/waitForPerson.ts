@@ -1,5 +1,6 @@
 import { fieldDefFor } from "./profile";
 import { prisma } from "./prisma";
+import { AWAITING_PERSON_TTL_MS } from "./signIn";
 
 // How an agent learns, the moment it happens, that the person answered.
 //
@@ -21,8 +22,24 @@ export type Answer =
 
 export type WaitResult =
   | { status: "answered"; answers: Answer[]; stillWaiting: number }
-  | { status: "still_waiting"; waiting: number }
+  | { status: "still_waiting"; waiting: number; expiresInSeconds: number | null }
   | { status: "nothing_waiting" };
+
+/**
+ * How long one call holds the line open, waiting for the person.
+ *
+ * Every return without an answer hands the agent another chance to give up, and
+ * an agent that gives up never learns the answer. Fewer returns is therefore
+ * better, whatever made the agent. The ceiling is the request limit of whatever
+ * runs this API (on Vercel, maxDuration in vercel.json): hold for longer than
+ * that and the call is killed, so the agent sees an error rather than a plain
+ * "still waiting". The default is under every platform's limit; raise this and
+ * that limit together.
+ */
+export const WAIT_HOLD_MS = Number(process.env.WAIT_HOLD_MS) || 25_000;
+
+/** How often a held call says it is still there. See [waitForPerson]. */
+const PROGRESS_EVERY_MS = 10_000;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -111,12 +128,27 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /**
  * Waits until the person answers anything this agent is waiting on, or until
- * `timeoutMs` passes (kept under the API's 30-second limit per request; the
- * agent calls again to keep waiting). Returns at once when nothing is waiting.
+ * `timeoutMs` passes (see [WAIT_HOLD_MS]; the agent calls again to keep
+ * waiting). Returns at once when nothing is waiting.
+ *
+ * `onWaiting` is called every so often while it holds, with the seconds waited
+ * so far, so the caller can tell its client the call is alive. A client that
+ * hears nothing for minutes may drop the call as stalled, which is the one
+ * thing that makes a long hold worse than a short one.
  */
 export async function waitForPerson(
   agentId: string,
-  { timeoutMs = 25_000, pollMs = 1_000 }: { timeoutMs?: number; pollMs?: number } = {},
+  {
+    timeoutMs = WAIT_HOLD_MS,
+    pollMs = 1_000,
+    onWaiting,
+    progressEveryMs = PROGRESS_EVERY_MS,
+  }: {
+    timeoutMs?: number;
+    pollMs?: number;
+    onWaiting?: (secondsWaited: number) => void;
+    progressEveryMs?: number;
+  } = {},
 ): Promise<WaitResult> {
   const agent = await prisma.agent.findUnique({ where: { id: agentId } });
   if (!agent || agent.revokedAt) return { status: "nothing_waiting" };
@@ -124,13 +156,71 @@ export async function waitForPerson(
   const start = Date.now();
   const before = await snapshot(agentId, userId, new Date());
   if (!size(before)) return { status: "nothing_waiting" };
+  let told = 0;
   for (;;) {
     await sleep(pollMs);
     const now = await snapshot(agentId, userId, new Date());
     const answers = await answersSince(before, now, userId);
     if (answers.length) return { status: "answered", answers, stillWaiting: size(now) };
-    if (Date.now() - start >= timeoutMs) return { status: "still_waiting", waiting: size(now) };
+    const waited = Date.now() - start;
+    if (waited >= timeoutMs) {
+      return {
+        status: "still_waiting",
+        waiting: size(now),
+        expiresInSeconds: await secondsLeft(agentId, userId, new Date()),
+      };
+    }
+    if (onWaiting && waited - told >= progressEveryMs) {
+      told = waited;
+      onWaiting(Math.round(waited / 1000));
+    }
   }
+}
+
+/**
+ * How long the person has left to answer, in seconds, or null when nothing
+ * waiting has a deadline at all.
+ *
+ * A held sign-in is the thing that runs out: the code the agent is holding
+ * stops working, and after that answering no longer helps it. A detail a site
+ * asked for, or a suggestion, waits in the app until it is dealt with, so there
+ * is nothing to count down.
+ */
+async function secondsLeft(agentId: string, userId: string, now: Date): Promise<number | null> {
+  const [permissions, sites] = await Promise.all([
+    prisma.permissionRequest.findMany({
+      where: { userId, agentId, answeredAt: null, declinedAt: null, signInRequestId: { not: null } },
+      select: { signInRequestId: true },
+    }),
+    prisma.siteApproval.findMany({
+      where: { userId, agentId, allowedAt: null, declinedAt: null },
+      select: { requestedAt: true },
+    }),
+  ]);
+  const deadlines: number[] = [];
+  if (permissions.length) {
+    const held = await prisma.signInRequest.findMany({
+      where: {
+        id: { in: permissions.map((p) => p.signInRequestId!) },
+        collectedAt: null,
+        endedAt: null,
+      },
+      select: { expiresAt: true },
+    });
+    for (const h of held) deadlines.push(h.expiresAt.getTime());
+  }
+  // A site the person has to allow holds its code for the same window, counted
+  // from when they were asked (lib/signIn.ts extends the code at that moment).
+  for (const s of sites) deadlines.push(s.requestedAt.getTime() + AWAITING_PERSON_TTL_MS);
+  const soonest = deadlines.filter((d) => d > now.getTime()).sort((a, b) => a - b)[0];
+  return soonest === undefined ? null : Math.round((soonest - now.getTime()) / 1000);
+}
+
+/** "9 minutes", "1 minute", "40 seconds": the time left, in words an agent reads. */
+function leftInWords(seconds: number): string {
+  if (seconds < 90) return `${seconds} seconds`;
+  const minutes = Math.round(seconds / 60);
+  return minutes === 1 ? "1 minute" : `${minutes} minutes`;
 }
 
 /** The answer in words, telling the agent what to do next. */
@@ -139,9 +229,14 @@ export function describeWait(result: WaitResult): string {
     return "Nothing you asked for is waiting on the person. Carry on with what you were doing.";
   }
   if (result.status === "still_waiting") {
+    const left = result.expiresInSeconds;
     return (
       `The person hasn't answered yet (${result.waiting} waiting). They have been notified, and their phone rings. ` +
-      "Call wait_for_person again to keep waiting, or tell them you're waiting."
+      "Call wait_for_person again now. It returns the moment they answer, so calling again costs you nothing, " +
+      "and stopping is the only way the answer gets missed: nothing will reach you once you stop asking. " +
+      (left === null
+        ? "Keep calling until it says they answered."
+        : `Keep calling until it says they answered, or until the ${leftInWords(left)} they have left runs out.`)
     );
   }
   const lines = result.answers.map((a) => {
