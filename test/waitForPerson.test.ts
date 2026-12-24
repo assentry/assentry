@@ -102,8 +102,45 @@ describe("an agent carries on the moment the person answers", () => {
 
     await prisma.profileValue.create({ data: { userId: person.id, key: "name", value: "Jo", source: "agent", status: "suggested", agentId: agent.id } });
     const result = await waitForPerson(agent.id, { timeoutMs: 300, pollMs: 50 });
-    expect(result).toEqual({ status: "still_waiting", waiting: 1 });
+    // A suggestion waits in the app for as long as it takes, so there is no
+    // countdown to give the agent.
+    expect(result).toEqual({ status: "still_waiting", waiting: 1, expiresInSeconds: null });
     expect(describeWait(result)).toContain("Call wait_for_person again");
+  });
+
+  it("tells the agent to keep asking, and never that it may stop", async () => {
+    const { person, agent } = await setup();
+    await prisma.profileValue.create({ data: { userId: person.id, key: "name", value: "Jo", source: "agent", status: "suggested", agentId: agent.id } });
+    const words = describeWait(await waitForPerson(agent.id, { timeoutMs: 100, pollMs: 50 }));
+    // The old wording offered a way out ("or tell them you're waiting"), and
+    // agents took it after a call or two, which is how an answer gets missed.
+    expect(words).not.toMatch(/tell them you'?re waiting/i);
+    expect(words).toContain("Keep calling until it says they answered");
+  });
+
+  it("counts down what a held sign-in has left, so the agent knows how long to keep asking", async () => {
+    const { person, agent, site } = await setup();
+    await prisma.siteApproval.create({ data: { userId: person.id, partnerId: site.id, agentId: agent.id } });
+    const result = await waitForPerson(agent.id, { timeoutMs: 100, pollMs: 50 });
+    expect(result.status).toBe("still_waiting");
+    const left = result.status === "still_waiting" ? result.expiresInSeconds : null;
+    // Ten minutes from the moment the person was asked, and not a second more.
+    expect(left).toBeGreaterThan(9 * 60);
+    expect(left).toBeLessThanOrEqual(10 * 60);
+    expect(describeWait(result)).toContain("10 minutes they have left");
+  });
+
+  it("says it is still there while it holds, so a long wait is not taken for a stalled call", async () => {
+    const { person, agent } = await setup();
+    await prisma.profileValue.create({ data: { userId: person.id, key: "name", value: "Jo", source: "agent", status: "suggested", agentId: agent.id } });
+    const beats: number[] = [];
+    await waitForPerson(agent.id, {
+      timeoutMs: 400,
+      pollMs: 25,
+      progressEveryMs: 100,
+      onWaiting: (secondsWaited) => beats.push(secondsWaited),
+    });
+    expect(beats.length).toBeGreaterThanOrEqual(2);
   });
 
   it("only waits on what this agent is waiting for", async () => {

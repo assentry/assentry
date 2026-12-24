@@ -258,11 +258,34 @@ export function buildMcpServerForAgent(agentId: string): McpServer {
       description:
         "Waits until the person answers something you're waiting on: allowing or declining a site you're signing in " +
         "to, providing or dismissing a detail a site asked for, or approving or removing your suggestion. Returns the " +
-        "moment they answer (up to about 25 seconds; call it again to keep waiting) and says how to carry on. When a " +
-        "detail was provided, retry the step on the site: it fetches the details itself. Returns at once if nothing is waiting.",
+        "moment they answer and says how to carry on, and tells you how long they have left when they haven't. " +
+        "If it returns before they have answered, call it again straight away, and keep calling until it says they " +
+        "answered or that their time ran out: asking is the only way you ever learn, nothing reaches you once you " +
+        "stop, and a call that is waiting costs you nothing. When a detail was provided, retry the step on the site: " +
+        "it fetches the details itself. Returns at once if nothing is waiting.",
       inputSchema: {},
     },
-    async () => ({ content: [{ type: "text" as const, text: describeWait(await waitForPerson(agentId)) }] }),
+    async (_args, extra) => {
+      // A held call has to prove it is alive, or a client may drop it as
+      // stalled. Progress only goes out if the client asked to hear it.
+      const progressToken = extra._meta?.progressToken;
+      const result = await waitForPerson(agentId, {
+        onWaiting:
+          progressToken === undefined
+            ? undefined
+            : (secondsWaited) => {
+                void extra.sendNotification({
+                  method: "notifications/progress",
+                  params: {
+                    progressToken,
+                    progress: secondsWaited,
+                    message: "Waiting for the person to answer",
+                  },
+                });
+              },
+      });
+      return { content: [{ type: "text" as const, text: describeWait(result) }] };
+    },
   );
 
   server.registerTool(
