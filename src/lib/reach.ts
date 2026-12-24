@@ -1,3 +1,4 @@
+import { ASK_TTL_MS } from "./askWindow";
 import { sendEmail } from "./mailer";
 import { prisma } from "./prisma";
 import { fieldDefFor } from "./profile";
@@ -217,15 +218,26 @@ export async function runReach(now = new Date()): Promise<{ sent: number }> {
     const waited = (now.getTime() - item.since.getTime()) / 60_000;
     const quiet = inQuietHours(now, user.reachQuietStart, user.reachQuietEnd, user.timeZone);
     const due = new Set<Step>();
-    if (waited >= user.reachNotifyAfter) due.add("notify");
-    if (waited >= user.reachUrgentAfter && !quiet) due.add("urgent");
+    // An ask an agent is holding a sign-in for stops being answerable when that
+    // sign-in dies, ten minutes after the person was asked (lib/askWindow.ts).
+    // Nothing is sent about it after that: being reached about something you can
+    // no longer do anything about is worse than not being reached at all. A
+    // suggestion holds no sign-in and keeps the day it always had.
+    //
+    // A step is judged by the minute it fell due, not by the minute this ran, so
+    // a late or catching-up run still sends what was due inside the window. The
+    // last ring falls exactly on the window's edge, and that counts as inside.
+    const closes = item.kind === "suggestion" ? Infinity : ASK_TTL_MS / 60_000;
+    const fell = (at: number) => waited >= at && at <= closes;
+    if (fell(user.reachNotifyAfter)) due.add("notify");
+    if (fell(user.reachUrgentAfter) && !quiet) due.add("urgent");
     // No daily cap: people use their agents for many things.
     if (user.reachRing && (agent?.mayRing ?? true) && !quiet) {
       ringTimes(user.reachRingEvery).forEach((at, i) => {
-        if (waited >= at) due.add(ringStep(i));
+        if (fell(at)) due.add(ringStep(i));
       });
     }
-    if (user.reachEmail && waited >= user.reachEmailAfter) due.add("email");
+    if (user.reachEmail && fell(user.reachEmailAfter)) due.add("email");
     if (!due.size) continue;
 
     // Record every due step; deliver only the most insistent new one, so a

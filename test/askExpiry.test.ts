@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { ASK_TTL_MS } from "../src/lib/askWindow";
+import { runReach } from "../src/lib/reach";
 import { describeWait, waitForPerson } from "../src/lib/waitForPerson";
 import { api, connectAgent, createSite, grantAgent, prisma, resetDb, signUpDeveloper, signUpUser } from "./helpers";
 
@@ -51,6 +52,18 @@ describe("an ask the person did not answer in time is dead", () => {
     const res = await api().post(`/me/sites/${ask.id}/decline`).set(as(person.token));
     expect(res.status).toBe(409);
     expect(res.body.error).toBe("request expired");
+  });
+
+  it("is not escalated once it is dead, though everything due inside the window still goes", async () => {
+    const { person } = await askedAbout(new Date());
+    // An email an hour later, about an ask that died at ten minutes, is news the
+    // person can do nothing with.
+    await api().put("/me/reach").set(as(person.token)).send({ email: true, emailAfter: 60 });
+    await runReach(new Date(Date.now() + 90 * 60_000));
+    const steps = (await prisma.nudge.findMany({ where: { userId: person.id } })).map((n) => n.step);
+    expect(steps).not.toContain("email");
+    // What fell due while it was still answerable is sent even by a late run.
+    expect(steps).toContain("notify");
   });
 
   it("tells the waiting agent its time ran out, not to keep asking", async () => {
