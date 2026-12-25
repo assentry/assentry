@@ -140,6 +140,7 @@ meAppRouter.put("/reach", async (req: AuthedRequest, res) => {
       emailAfter: minutes.optional(),
       quietStart: clock.nullable().optional(),
       quietEnd: clock.nullable().optional(),
+      activity: z.enum(["off", "important", "all"]).optional(),
       agents: z.array(z.object({ id: z.string(), mayRing: z.boolean().optional(), muted: z.boolean().optional() })).max(50).optional(),
     })
     .safeParse(req.body);
@@ -164,6 +165,10 @@ meAppRouter.put("/reach", async (req: AuthedRequest, res) => {
       reachEmailAfter: emailAfter,
       reachQuietStart: quietStart,
       reachQuietEnd: quietEnd,
+      activityNotices: d.activity ?? current.activityNotices,
+      // Turning it on starts from now: the person is told what happens next,
+      // not what already happened while it was off.
+      ...(d.activity && d.activity !== current.activityNotices ? { activityToldUpTo: new Date(), activityToldAt: null } : {}),
     },
   });
   for (const a of d.agents ?? []) {
@@ -194,6 +199,7 @@ async function reachView(userId: string) {
     emailAfter: u.reachEmailAfter,
     quietStart: u.reachQuietStart,
     quietEnd: u.reachQuietEnd,
+    activity: u.activityNotices,
     timeZone: u.timeZone,
     agents,
   };

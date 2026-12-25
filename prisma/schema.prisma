@@ -40,6 +40,16 @@ model User {
   reachQuietEnd    String?
   timeZone         String?
 
+  // Telling the person what their agents did, as it happens, whether or not
+  // anything is waiting on them (lib/activityNotices.ts).
+  // "off", "important" (access gained or lost, sign-ins, sites) or "all".
+  activityNotices  String    @default("important")
+  // How far through the history the person has been told, and when they were
+  // last told. The first keeps a notification from repeating, the second keeps
+  // a busy agent from ringing a phone every few seconds.
+  activityToldUpTo DateTime?
+  activityToldAt   DateTime?
+
   agents             Agent[]
   grants             Grant[]
   auditLogs          AuditLog[]
