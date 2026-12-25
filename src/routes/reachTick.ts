@@ -1,5 +1,6 @@
 import crypto from "crypto";
 import { Router } from "express";
+import { runActivityNotices } from "../lib/activityNotices";
 import { runReach } from "../lib/reach";
 
 // The scheduler calls this every minute to run the reaching-you job. It only
@@ -13,5 +14,6 @@ reachTickRouter.all("/reach", async (req, res) => {
   const ok =
     Boolean(secret) && given.length === secret!.length && crypto.timingSafeEqual(Buffer.from(given), Buffer.from(secret!));
   if (!ok) return res.status(401).json({ error: "not allowed" });
-  res.json(await runReach());
+  const [reached, activity] = await Promise.all([runReach(), runActivityNotices()]);
+  res.json({ ...reached, ...activity });
 });
