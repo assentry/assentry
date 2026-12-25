@@ -84,7 +84,21 @@ export async function sendRing(devices: DeviceRow[], m: PushMessage): Promise<bo
   if (!devices.length) return false;
   let any = false;
   for (const d of devices) {
-    if (d.platform === "ios" && d.pushToken) {
+    // A phone that gave a VoIP address gets the ring as a call: full screen,
+    // over the lock screen, ringing. The app shows the request itself once the
+    // person answers, so the push carries only what the call screen says.
+    if (d.platform === "ios" && d.voipToken) {
+      const ok = await apnsSend(
+        d,
+        d.voipToken,
+        { assentry: { type: "ring", id: m.id, kind: m.kind, itemId: m.itemId, title: m.title, agentName: m.agentName } },
+        60,
+        "voip",
+      );
+      any ||= ok;
+    } else if (d.platform === "ios" && d.pushToken) {
+      // No VoIP address: the older way, a time-sensitive notification that
+      // rings. It cannot take over the screen, but it does reach a closed app.
       const ok = await apnsSend(
         d,
         d.pushToken,
@@ -128,7 +142,15 @@ function apnsBearer(cfg: NonNullable<ReturnType<typeof apns>>): string {
   return token;
 }
 
-async function apnsSend(device: DeviceRow, token: string, payload: object, expiresIn = 3600): Promise<boolean> {
+async function apnsSend(
+  device: DeviceRow,
+  token: string,
+  payload: object,
+  expiresIn = 3600,
+  // A ring goes as a VoIP push, which is what lets it take over a locked phone
+  // as a call. Apple keeps that on its own topic and refuses it on any other.
+  pushType: "alert" | "voip" = "alert",
+): Promise<boolean> {
   const cfg = apns();
   if (!cfg) {
     if (process.env.NODE_ENV === "production") return false;
@@ -145,8 +167,8 @@ async function apnsSend(device: DeviceRow, token: string, payload: object, expir
       ":method": "POST",
       ":path": `/3/device/${token}`,
       authorization: `bearer ${apnsBearer(cfg)}`,
-      "apns-topic": cfg.bundleId,
-      "apns-push-type": "alert",
+      "apns-topic": pushType === "voip" ? `${cfg.bundleId}.voip` : cfg.bundleId,
+      "apns-push-type": pushType,
       "apns-priority": "10",
       "apns-expiration": String(Math.floor(Date.now() / 1000) + expiresIn),
       "content-type": "application/json",
@@ -161,7 +183,7 @@ async function apnsSend(device: DeviceRow, token: string, payload: object, expir
       // The phone no longer has this address: stop using it.
       if (status === 410 || /BadDeviceToken|Unregistered|DeviceTokenNotForTopic/.test(text)) {
         await prisma.device
-          .update({ where: { id: device.id }, data: { pushToken: null } })
+          .update({ where: { id: device.id }, data: pushType === "voip" ? { voipToken: null } : { pushToken: null } })
           .catch(() => {});
       } else if (process.env.NODE_ENV !== "test") {
         console.error(`[push] Apple said ${status}: ${text}`);
