@@ -80,14 +80,23 @@ export async function sendAlert(devices: DeviceRow[], m: PushMessage, urgent: bo
  * sound (ring.caf, up to 30 seconds) and opens the full-screen request when tapped.
  * Android: a data message; the app shows its own full-screen ringing request.
  */
+// A ring delivered as a call means CallKit, and CallKit is the telephony
+// screen: it brings the ringtone, the answer button and the call-ended chrome
+// with it. A ring from an agent is not a phone call and shouldn't feel like
+// one, so by default it goes out as a notification instead. That reaches a
+// closed phone just as well and rings for the sound's full length.
+//
+// The phones stay registered for VoIP, so this one word puts the call back.
+const RING_AS_CALL: boolean = false;
+
 export async function sendRing(devices: DeviceRow[], m: PushMessage): Promise<boolean> {
   if (!devices.length) return false;
   let any = false;
   for (const d of devices) {
-    // A phone that gave a VoIP address gets the ring as a call: full screen,
-    // over the lock screen, ringing. The app shows the request itself once the
-    // person answers, so the push carries only what the call screen says.
-    if (d.platform === "ios" && d.voipToken) {
+    // Only when a ring is meant to arrive as a call: full screen, over the
+    // lock screen, ringing. The app shows the request itself once the person
+    // answers, so the push carries only what the call screen says.
+    if (RING_AS_CALL && d.platform === "ios" && d.voipToken) {
       const ok = await apnsSend(
         d,
         d.voipToken,
@@ -97,8 +106,10 @@ export async function sendRing(devices: DeviceRow[], m: PushMessage): Promise<bo
       );
       any ||= ok;
     } else if (d.platform === "ios" && d.pushToken) {
-      // No VoIP address: the older way, a time-sensitive notification that
-      // rings. It cannot take over the screen, but it does reach a closed app.
+      // The ring itself: a time-sensitive notification, which reaches a closed
+      // app and breaks through a Focus. It can't take over the screen, and it
+      // rings for as long as the sound lasts — ring.caf runs 27.7s, just under
+      // the 30s Apple allows.
       const ok = await apnsSend(
         d,
         d.pushToken,
