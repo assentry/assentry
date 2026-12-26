@@ -2,7 +2,7 @@ import { ASK_TTL_MS } from "./askWindow";
 import { sendEmail } from "./mailer";
 import { prisma } from "./prisma";
 import { fieldDefFor } from "./profile";
-import { sendAlert, sendRing, type LiveCard, type PushMessage } from "./push";
+import { ringCardAgain, sendAlert, sendRing, type LiveCard, type PushMessage } from "./push";
 
 // Reaching the person when an agent is waiting on them.
 //
@@ -410,8 +410,33 @@ async function deliver(step: Step, nudgeId: string, item: Waiting, rings: boolea
         )
       : false,
   };
-  if (isRing(step)) return sendRing(devices, message);
+  if (isRing(step)) {
+    const rang = await sendRing(devices, message);
+    // Not waited for: the run has other people to reach.
+    if (rang && message.ring && message.card) {
+      void keepRinging(item, message).catch((err) => console.error("[reach] ring again", err));
+    }
+    return rang;
+  }
   return sendAlert(devices, message, step === "urgent");
+}
+
+/** How many more times a card rings after the first, and how far apart. */
+export const RING_AGAIN_TIMES = 9;
+export const RING_AGAIN_GAP_MS = 3_000;
+
+const pause = (ms: number) => new Promise<void>((done) => setTimeout(done, ms));
+
+/** Makes one ring long enough to notice, and stops as soon as they've answered. */
+export async function keepRinging(item: Waiting, message: PushMessage, wait = pause): Promise<void> {
+  for (let i = 0; i < RING_AGAIN_TIMES; i++) {
+    await wait(RING_AGAIN_GAP_MS);
+    if (!message.card || message.card.deadline.getTime() <= Date.now()) return;
+    if (!(await waitingItems(new Date(), item.userId)).some((w) => w.ref === item.ref)) return;
+    // Read afresh: the phone may have signed out, or given a new address.
+    const devices = await prisma.device.findMany({ where: { userId: item.userId, appSession: { revokedAt: null } } });
+    await ringCardAgain(devices, message);
+  }
 }
 
 async function record(nudgeId: string, step: Step, item: Waiting, delivered: boolean) {
