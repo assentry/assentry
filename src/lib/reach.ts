@@ -65,9 +65,46 @@ const WINDOW_MS = 24 * 60 * 60 * 1000;
 /** A ring the person hasn't answered stops showing after this long. */
 const RING_SHOWS_FOR_MS = 2 * 60 * 1000;
 
-const PLATFORM_NAMES: Record<string, string> = { claude: "Claude", chatgpt: "ChatGPT", grok: "Grok", other: "Your agent" };
-const agentName = (a: { label: string | null; platform: string } | null | undefined) =>
-  a ? (a.label ?? PLATFORM_NAMES[a.platform] ?? "Your agent") : null;
+const PLATFORM_NAMES: Record<string, string> = { claude: "Claude", chatgpt: "ChatGPT", grok: "Grok" };
+
+/**
+ * How an agent is named to the person: "your Claude agent".
+ *
+ * The platform, never the label. A label is free text the person or the agent
+ * chose — "Personal Auth assistance" — and a notification opening with one
+ * reads like a company rather than something acting on the person's behalf.
+ * The word "agent" is always present, so a glance at a lock screen can never
+ * mistake it for a person. The label still names the agent inside the app,
+ * where there is room to show both.
+ */
+export function agentPhrase(a: { platform: string } | null | undefined): string {
+  const name = a ? PLATFORM_NAMES[a.platform] : null;
+  return name ? `your ${name} agent` : "your agent";
+}
+
+/** The same phrase, opening a sentence: "Your Claude agent". */
+export function agentPhraseAtStart(a: { platform: string } | null | undefined): string {
+  const s = agentPhrase(a);
+  return s[0].toUpperCase() + s.slice(1);
+}
+
+/**
+ * How a site is named to the person: "oppX (oppx.com)".
+ *
+ * Never the name alone. A display name is chosen by whoever registered the
+ * site, and two sites can pick names that read alike; the domain is the part
+ * that is verified, and the part the person is really deciding about. Shown a
+ * name by itself, a lookalike is indistinguishable from the real thing.
+ */
+export function siteName(p: { name: string | null; domain: string | null } | null | undefined): string {
+  if (!p) return "a site";
+  const name = p.name?.trim();
+  const domain = p.domain?.trim();
+  if (!domain) return name || "a site";
+  // No "oppx.com (oppx.com)" when the name is already the domain.
+  if (!name || name.toLowerCase() === domain.toLowerCase()) return domain;
+  return `${name} (${domain})`;
+}
 
 /** Everything agents are waiting on, for one person or for everyone. */
 export async function waitingItems(now: Date, userId?: string): Promise<Waiting[]> {
@@ -80,12 +117,12 @@ export async function waitingItems(now: Date, userId?: string): Promise<Waiting[
     }),
     prisma.fieldRequest.findMany({
       where: { ...who, resolvedAt: null, requestedAt: { gte: since }, partner: { revokedAt: null } },
-      include: { partner: { select: { name: true } } },
+      include: { partner: { select: { name: true, domain: true } } },
     }),
     prisma.profileValue.findMany({ where: { ...who, status: "suggested", updatedAt: { gte: since } } }),
     prisma.permissionRequest.findMany({
       where: { ...who, answeredAt: null, declinedAt: null, requestedAt: { gte: since } },
-      include: { partner: { select: { name: true } } },
+      include: { partner: { select: { name: true, domain: true } } },
     }),
   ]);
   const agentIds = [
@@ -104,17 +141,16 @@ export async function waitingItems(now: Date, userId?: string): Promise<Waiting[
   const out: Waiting[] = [];
   for (const s of sites) {
     const agent = live(s.agentId);
-    const name = agentName(agent) ?? "Your agent";
     out.push({
       kind: "site",
       itemId: s.id,
       ref: `${s.id}:${s.requestedAt.getTime()}`,
       userId: s.userId,
       agentId: agent?.id ?? null,
-      agentName: agentName(agent),
+      agentName: agent ? agentPhraseAtStart(agent) : null,
       since: s.requestedAt,
-      title: `${name} wants to sign in to ${s.partner.name}`,
-      body: `Allow ${s.partner.domain} so your agent can carry on.`,
+      title: `${agentPhraseAtStart(agent)} wants to sign in to ${siteName(s.partner)}`,
+      body: `Allow this sign-in so ${agentPhrase(agent)} can carry on.`,
     });
   }
   for (const r of requests) {
@@ -128,10 +164,20 @@ export async function waitingItems(now: Date, userId?: string): Promise<Waiting[
       ref: `${r.id}:${r.requestedAt.getTime()}`,
       userId: r.userId,
       agentId: agent?.id ?? null,
-      agentName: agentName(agent),
+      agentName: agent ? agentPhraseAtStart(agent) : null,
       since: r.requestedAt,
-      title: `${r.partner.name} asks for your ${def.label.toLowerCase()}`,
-      body: r.required ? "Your agent needs it to carry on." : "Add it if you'd like to share it.",
+      // The site asks for a detail and the site is what reads it: Assentry
+      // releases it to the site, never to the agent, which is told only which
+      // fields are missing. So the site is the subject here, unlike every
+      // other message. Naming the agent would say it receives your details,
+      // which is the opposite of how this works. The agent appears in the
+      // body, which is the true part it plays: it is the one held up.
+      title: r.required
+        ? `${siteName(r.partner)} needs your ${def.label.toLowerCase()}`
+        : `${siteName(r.partner)} would like your ${def.label.toLowerCase()}`,
+      body: r.required
+        ? `${agentPhraseAtStart(agent)} can't carry on without it.`
+        : "Add it only if you're happy to share it.",
     });
   }
   for (const v of suggestions) {
@@ -145,29 +191,30 @@ export async function waitingItems(now: Date, userId?: string): Promise<Waiting[
       ref: `${v.id}:${v.updatedAt.getTime()}`,
       userId: v.userId,
       agentId: agent?.id ?? null,
-      agentName: agentName(agent),
+      agentName: agent ? agentPhraseAtStart(agent) : null,
       since: v.updatedAt,
-      title: `${agentName(agent) ?? "Your agent"} suggested your ${def.label.toLowerCase()}`,
-      body: "Approve it or remove it.",
+      title: `${agentPhraseAtStart(agent)} suggested your ${def.label.toLowerCase()}`,
+      body: "Approve it, or remove it if it's wrong.",
     });
   }
   for (const p of permissions) {
     const agent = live(p.agentId);
     // A revoked agent can't be given a permission; nothing to ask.
     if (!agent) continue;
-    const name = agentName(agent) ?? "Your agent";
     out.push({
       kind: "permission",
       itemId: p.id,
       ref: `${p.id}:${p.requestedAt.getTime()}`,
       userId: p.userId,
       agentId: agent.id,
-      agentName: agentName(agent),
+      agentName: agentPhraseAtStart(agent),
       since: p.requestedAt,
-      title: `${name} needs its permission renewed`,
+      // "needs its permission renewed" never said whose permission, or what
+      // for. The title states the fact; the body says what to do about it.
+      title: `${agentPhraseAtStart(agent)} needs your permission again`,
       body: p.partner
-        ? `It's trying to sign in to ${p.partner.name}. Renew its permission so it can carry on.`
-        : "Renew its permission so it can carry on.",
+        ? `Renew it so it can sign in to ${siteName(p.partner)}.`
+        : "Renew it so it can carry on.",
     });
   }
   return out;

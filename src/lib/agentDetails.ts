@@ -2,6 +2,7 @@ import { normaliseDomain } from "./domain";
 import { siteKey } from "./fields";
 import { prisma } from "./prisma";
 import { fieldDefFor, keyKind, setValue } from "./profile";
+import { siteName } from "./reach";
 
 // What an agent can do about details sites asked for: see the open requests
 // for the person it acts for, and suggest values. It never reads the
@@ -26,7 +27,7 @@ export async function listOpenRequests(agentId: string) {
     if (!def) continue;
     const value = await prisma.profileValue.findUnique({ where: { userId_key: { userId, key: r.key } } });
     out.push({
-      site: `${r.partner.name} (${r.partner.domain})`,
+      site: siteName(r.partner),
       siteDomain: r.partner.domain,
       key: keyKind(r.key) === "site" ? r.key.split(":")[2] : r.key,
       label: def.label,
