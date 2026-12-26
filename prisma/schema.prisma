@@ -528,6 +528,9 @@ model Device {
   // iOS: APNs token for alerts, PushKit token for rings. Android: one FCM token for both.
   pushToken    String?
   voipToken    String?
+  // iOS 17.2 and later: where to send a push that puts the lock screen card up
+  // on a phone whose app isn't running.
+  liveStartToken String?
   // "sandbox" for development builds, "production" for store builds (iOS).
   apnsEnv      String     @default("production")
   updatedAt    DateTime   @updatedAt
