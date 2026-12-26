@@ -95,6 +95,18 @@ export function liveRingPayload(m: PushMessage & { card: LiveCard }, now = new D
   };
 }
 
+/**
+ * Rings the card again, on the phones showing it. iPhone plays only a short
+ * part of the tone for each push to a card, so one ring is several of them.
+ */
+export async function ringCardAgain(devices: DeviceRow[], m: PushMessage): Promise<void> {
+  if (!m.card) return;
+  for (const d of devices) {
+    if (d.platform !== "ios" || !d.liveCardToken || d.liveCardItemId !== m.itemId) continue;
+    await apnsSend(d, d.liveCardToken, liveRingPayload({ ...m, card: m.card }), 60, "liveactivity");
+  }
+}
+
 /** A notification. Urgent ones break through Focus (iPhone) and use the urgent channel (Android). */
 export async function sendAlert(devices: DeviceRow[], m: PushMessage, urgent: boolean): Promise<boolean> {
   if (!devices.length) return false;
