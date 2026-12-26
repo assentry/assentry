@@ -38,6 +38,8 @@ export interface LiveCard {
   headline: string;
   startedAt: Date;
   deadline: Date;
+  /** Left out for a sign-in; set when it is the agent's permission that is missing. */
+  ask?: "setup" | "renew";
 }
 
 interface DeviceRow {
