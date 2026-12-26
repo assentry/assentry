@@ -56,7 +56,7 @@ export interface Waiting {
   agentId: string | null;
   agentName: string | null;
   since: Date;
-  /** Sign-ins only. */
+  /** Sign-ins and missing permissions. */
   card?: LiveCard;
   title: string;
   body: string;
@@ -125,6 +125,23 @@ export function liveCard(
     headline: `wants to sign in to ${siteName(partner)}`,
     startedAt: requestedAt,
     deadline: new Date(requestedAt.getTime() + ASK_TTL_MS),
+  };
+}
+
+/** The same card, for an agent that has no active permission. */
+export function permissionCard(
+  agent: { platform: string; label: string | null },
+  partner: { name: string | null; domain: string | null } | null,
+  requestedAt: Date,
+  hadOne: boolean,
+): LiveCard {
+  return {
+    ...liveCard(agent, partner ?? { name: null, domain: null }, requestedAt),
+    // Worded short: the card has one line for this.
+    headline: partner
+      ? `${hadOne ? "needs renewal" : "needs permission"} for ${siteName(partner)}`
+      : hadOne ? "needs its permission renewed" : "needs your permission",
+    ask: hadOne ? "renew" : "setup",
   };
 }
 
@@ -224,6 +241,14 @@ export async function waitingItems(now: Date, userId?: string): Promise<Waiting[
       body: "Approve it, or remove it if it's wrong.",
     });
   }
+  // An agent that had a permission is asked to renew it, one that never had is set up.
+  const hadGrant = new Set(
+    permissions.length
+      ? (
+          await prisma.grant.findMany({ where: { agentId: { in: permissions.map((p) => p.agentId) } }, select: { agentId: true } })
+        ).map((g) => g.agentId)
+      : [],
+  );
   for (const p of permissions) {
     const agent = live(p.agentId);
     // A revoked agent can't be given a permission; nothing to ask.
@@ -242,6 +267,7 @@ export async function waitingItems(now: Date, userId?: string): Promise<Waiting[
       body: p.partner
         ? `Renew it so it can sign in to ${siteName(p.partner)}.`
         : "Renew it so it can carry on.",
+      card: permissionCard(agent, p.partner, p.requestedAt, hadGrant.has(p.agentId)),
     });
   }
   return out;
