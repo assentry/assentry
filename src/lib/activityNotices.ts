@@ -20,6 +20,8 @@ import { agentPhrase, agentPhraseAtStart, inQuietHours, siteName } from "./reach
 /// about these, and one thing that happened should be one notification.
 const LADDER = new Set(["reached_you", "permission_requested", "agent_attempt"]);
 
+const WAITING = new Set(["awaiting_person", "awaiting_permission"]);
+
 /// Worth waking a phone for: access gained or lost, a sign-in, a site, or the
 /// account itself changing. The rest is the routine traffic of an agent doing
 /// what it was already allowed to do.
@@ -53,9 +55,12 @@ export interface Row {
 }
 
 /// Which of the things that happened are worth telling this person about.
-export function worthTelling<T extends { action: string }>(rows: T[], mode: string): T[] {
+export function worthTelling<T extends { action: string; reason?: string | null }>(rows: T[], mode: string): T[] {
   if (mode === "off") return [];
-  return rows.filter((r) => !LADDER.has(r.action) && (mode === "all" || IMPORTANT.has(r.action)));
+  // A sign-in held for an answer is the ladder's too: its card says it.
+  return rows.filter(
+    (r) => !LADDER.has(r.action) && !WAITING.has(r.reason ?? "") && (mode === "all" || IMPORTANT.has(r.action)),
+  );
 }
 
 /// What one notification says about them. Several things that happened

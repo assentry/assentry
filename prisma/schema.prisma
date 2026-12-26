@@ -531,6 +531,9 @@ model Device {
   // iOS 17.2 and later: where to send a push that puts the lock screen card up
   // on a phone whose app isn't running.
   liveStartToken String?
+  // The card now on that phone, so it can be rung without putting up anything new.
+  liveCardToken  String?
+  liveCardItemId String?
   // "sandbox" for development builds, "production" for store builds (iOS).
   apnsEnv      String     @default("production")
   updatedAt    DateTime   @updatedAt

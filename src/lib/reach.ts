@@ -307,6 +307,16 @@ export async function runReach(now = new Date()): Promise<{ sent: number }> {
     ).map((a) => [a.id, a]),
   );
 
+  // People with a phone that can take the lock screen card.
+  const withCard = new Set(
+    (
+      await prisma.device.findMany({
+        where: { userId: { in: [...users.keys()] }, liveStartToken: { not: null }, appSession: { revokedAt: null } },
+        select: { userId: true },
+      })
+    ).map((d) => d.userId),
+  );
+
   let sent = 0;
   for (const item of items) {
     const user = users.get(item.userId);
@@ -329,7 +339,9 @@ export async function runReach(now = new Date()): Promise<{ sent: number }> {
     // last ring falls exactly on the window's edge, and that counts as inside.
     const closes = item.kind === "suggestion" ? Infinity : ASK_TTL_MS / 60_000;
     const fell = (at: number) => waited >= at && at <= closes;
-    if (fell(user.reachNotifyAfter)) due.add("notify");
+    // The card goes up as soon as they're asked; the wait before a notification
+    // is for phones that only have notifications.
+    if (fell(item.card && withCard.has(item.userId) ? 0 : user.reachNotifyAfter)) due.add("notify");
     if (fell(user.reachUrgentAfter) && !quiet) due.add("urgent");
     // No daily cap: people use their agents for many things.
     if (user.reachRing && (agent?.mayRing ?? true) && !quiet) {
@@ -387,7 +399,8 @@ async function deliver(step: Step, nudgeId: string, item: Waiting, rings: boolea
     body: item.body,
     agentName: item.agentName,
     card: item.card,
-    ring: rings,
+    // The tone is for a ring step: a card arriving at first is quiet.
+    ring: rings && isRing(step),
     cardShown: item.card
       ? Boolean(
           await prisma.nudge.findFirst({

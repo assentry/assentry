@@ -48,6 +48,8 @@ interface DeviceRow {
   pushToken: string | null;
   voipToken: string | null;
   liveStartToken?: string | null;
+  liveCardToken?: string | null;
+  liveCardItemId?: string | null;
   apnsEnv: string;
 }
 
@@ -77,6 +79,20 @@ async function sendCard(d: DeviceRow, m: PushMessage): Promise<"sent" | "already
   if (m.cardShown) return "already";
   const ok = await apnsSend(d, d.liveStartToken, liveStartPayload({ ...m, card: m.card }), 60, "liveactivity");
   return ok ? "sent" : "notify";
+}
+
+/** Rings the card that is already up: its own tone, and nothing new on screen. */
+export function liveRingPayload(m: PushMessage & { card: LiveCard }, now = new Date()) {
+  const { aps } = liveStartPayload({ ...m, ring: true }, now);
+  return {
+    aps: {
+      timestamp: aps.timestamp,
+      event: "update",
+      "content-state": aps["content-state"],
+      "stale-date": aps["stale-date"],
+      alert: aps.alert,
+    },
+  };
 }
 
 /** A notification. Urgent ones break through Focus (iPhone) and use the urgent channel (Android). */
@@ -158,6 +174,10 @@ export async function sendRing(devices: DeviceRow[], m: PushMessage): Promise<bo
   let any = false;
   for (const d of devices) {
     const card = await sendCard(d, m);
+    if (card === "already" && m.card && d.liveCardToken && d.liveCardItemId === m.itemId) {
+      any ||= await apnsSend(d, d.liveCardToken, liveRingPayload({ ...m, card: m.card }), 60, "liveactivity");
+      continue;
+    }
     if (card !== "notify") {
       any ||= card === "sent";
       continue;
@@ -283,7 +303,9 @@ async function apnsSend(
               pushType === "voip"
                 ? { voipToken: null }
                 : pushType === "liveactivity"
-                  ? { liveStartToken: null }
+                  ? token === device.liveCardToken
+                    ? { liveCardToken: null }
+                    : { liveStartToken: null }
                   : { pushToken: null },
           })
           .catch(() => {});
