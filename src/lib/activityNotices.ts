@@ -1,6 +1,6 @@
 import { prisma } from "./prisma";
 import { sendAlert } from "./push";
-import { inQuietHours } from "./reach";
+import { agentPhrase, agentPhraseAtStart, inQuietHours, siteName } from "./reach";
 
 // Telling the person what their agents did, as it happens.
 //
@@ -45,9 +45,11 @@ const QUIET_GAP_MS = 60_000;
 
 export interface Row {
   action: string;
+  /** "allowed" or "denied": some things are written down both ways. */
+  result: string | null;
   createdAt: Date;
-  agent: { label: string | null } | null;
-  partner: { name: string | null } | null;
+  agent: { platform: string } | null;
+  partner: { name: string | null; domain: string | null } | null;
 }
 
 /// Which of the things that happened are worth telling this person about.
@@ -62,15 +64,18 @@ export function worthTelling<T extends { action: string }>(rows: T[], mode: stri
 export function summarise(worth: Row[]): { title: string; body: string } {
   const first = describeActivity(worth[0]);
   const more = worth.length - 1;
-  return more > 0
-    ? { title: `${worth.length} things happened`, body: `${first}, and ${more} more` }
-    : { title: first, body: "" };
+  // The headline is the thing itself. "3 things happened" is a count of
+  // nothing in particular: it makes the person open the app to learn what
+  // the notification could have told them on the lock screen.
+  if (more === 0) return { title: first, body: "" };
+  return { title: first, body: more === 1 ? "and one more thing" : `and ${more} more things` };
 }
 
 /// One line about one thing that happened, in the person's own terms.
 export function describeActivity(row: Row): string {
-  const who = row.agent?.label ?? "An agent";
-  const site = row.partner?.name;
+  const who = agentPhraseAtStart(row.agent);
+  // Always "oppX (oppx.com)", never the name on its own: see siteName.
+  const site = row.partner && (row.partner.name || row.partner.domain) ? siteName(row.partner) : null;
   switch (row.action) {
     case "sign_in_approved":
       return site ? `${who} signed in to ${site}` : `${who} signed in`;
@@ -87,21 +92,30 @@ export function describeActivity(row: Row): string {
     case "grant_revoked":
       return `${who}'s permission was taken away`;
     case "agent_revoked":
-      return `${who} was revoked`;
+      // "Revoked" is our word for it, not the person's, and the opposite case
+      // already says "turned back on".
+      return `${who} was turned off`;
     case "agent_reactivated":
       return `${who} was turned back on`;
     case "agent_replaced":
       return `${who} was replaced`;
     case "permission_request_declined":
-      return `You declined ${who}`;
+      return `You turned down ${agentPhrase(row.agent)}'s request`;
     case "logged_out_everywhere":
       return "You were signed out everywhere";
     case "email_verified":
       return "Your email was confirmed";
     case "profile_access":
-      return site ? `${site} read your details` : `${who} read your details`;
+      // Written down when the read is refused as well as when it goes through.
+      // One sentence for both would tell the person the opposite of the truth.
+      if (row.result === "denied") return site ? `${site} was refused your details` : "A site was refused your details";
+      // Never "your agent read your details": a site reads them, an agent
+      // never does. It is told which details are missing, not what they say.
+      return site ? `${site} read your details` : "A site read your details";
     case "credential_issued":
-      return site ? `${who} was let in to ${site}` : `${who} was let in`;
+      // Not "was let in": that read almost exactly like sign_in_approved
+      // above, and the two are different things.
+      return site ? `${who} was given a sign-in for ${site}` : `${who} was given a sign-in`;
     case "detail_suggested":
       return `${who} suggested a detail`;
     default:
@@ -141,7 +155,7 @@ export async function runActivityNotices(now = new Date()): Promise<{ told: numb
     const rows = await prisma.auditLog.findMany({
       where: { userId: person.id, createdAt: { gt: person.activityToldUpTo, lte: now } },
       orderBy: { createdAt: "asc" },
-      include: { agent: { select: { label: true } }, partner: { select: { name: true } } },
+      include: { agent: { select: { platform: true } }, partner: { select: { name: true, domain: true } } },
     });
     const worth = worthTelling(rows, person.activityNotices);
     if (!rows.length) continue;
@@ -164,7 +178,7 @@ export async function runActivityNotices(now = new Date()): Promise<{ told: numb
           itemId: "",
           title,
           body,
-          agentName: worth[0].agent?.label ?? null,
+          agentName: worth[0].agent ? agentPhraseAtStart(worth[0].agent) : null,
         },
         false,
       );

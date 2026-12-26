@@ -5,7 +5,7 @@ import { api, connectAgent, prisma, resetDb, signUpUser } from "./helpers";
 beforeEach(resetDb);
 
 const as = (token: string) => ({ Authorization: `Bearer ${token}` });
-const row = (action: string) => ({ action, createdAt: new Date(), agent: null, partner: null });
+const row = (action: string) => ({ action, result: "allowed", createdAt: new Date(), agent: null, partner: null });
 
 describe("telling the person what their agents did", () => {
   it("leaves out what the reaching-you ladder already tells them, whatever the setting", () => {
@@ -26,24 +26,41 @@ describe("telling the person what their agents did", () => {
   });
 
   it("says what happened when it is one thing, and counts them when it is several", () => {
-    const one = summarise([{ ...row("agent_revoked"), agent: { label: "Claude" }, partner: null }]);
-    expect(one).toEqual({ title: "Claude was revoked", body: "" });
+    const one = summarise([{ ...row("agent_revoked"), agent: { platform: "claude" }, partner: null }]);
+    expect(one).toEqual({ title: "Your Claude agent was turned off", body: "" });
 
     const many = summarise([
-      { ...row("sign_in_approved"), agent: { label: "Claude" }, partner: { name: "oppX" } },
+      { ...row("sign_in_approved"), agent: { platform: "claude" }, partner: { name: "oppX", domain: "oppx.com" } },
       row("grant_created"),
       row("site_allowed"),
     ]);
-    expect(many.title).toBe("3 things happened");
-    expect(many.body).toBe("Claude signed in to oppX, and 2 more");
+    // The headline is the thing itself, not a count of things.
+    expect(many.title).toBe("Your Claude agent signed in to oppX (oppx.com)");
+    expect(many.body).toBe("and 2 more things");
   });
 
   it("names the agent and the site it was doing something with", () => {
-    const r = { ...row("sign_in_approved"), agent: { label: "Claude" }, partner: { name: "oppX" } };
-    expect(describeActivity(r)).toBe("Claude signed in to oppX");
-    expect(describeActivity({ ...r, action: "grant_revoked" })).toBe("Claude's permission was taken away");
+    const r = { ...row("sign_in_approved"), agent: { platform: "claude" }, partner: { name: "oppX", domain: "oppx.com" } };
+    expect(describeActivity(r)).toBe("Your Claude agent signed in to oppX (oppx.com)");
+    expect(describeActivity({ ...r, action: "grant_revoked" })).toBe("Your Claude agent's permission was taken away");
+    // A sign-in and a credential are different things and must not read alike.
+    expect(describeActivity({ ...r, action: "credential_issued" })).toBe("Your Claude agent was given a sign-in for oppX (oppx.com)");
+    // The label is deliberately not used: "Personal Auth assistance wants to
+    // sign in" reads like a company, not like something acting for you.
+    expect(describeActivity({ ...r, agent: { platform: "other" } })).toBe("Your agent signed in to oppX (oppx.com)");
     // Nothing known about who: still a sentence, never a blank or a code.
-    expect(describeActivity(row("agent_revoked"))).toBe("An agent was revoked");
+    expect(describeActivity(row("agent_revoked"))).toBe("Your agent was turned off");
+  });
+
+  it("does not say a site read details when it was refused them", () => {
+    // profile_access is written down on refusal too. One sentence for both
+    // would tell the person the opposite of what actually happened.
+    const r = { ...row("profile_access"), agent: { platform: "claude" }, partner: { name: "oppX", domain: "oppx.com" } };
+    expect(describeActivity(r)).toBe("oppX (oppx.com) read your details");
+    expect(describeActivity({ ...r, result: "denied" })).toBe("oppX (oppx.com) was refused your details");
+    // A name on its own could be a lookalike; the domain is the verified part.
+    expect(describeActivity({ ...r, partner: { name: null, domain: "oppx.com" } })).toBe("oppx.com read your details");
+    expect(describeActivity({ ...r, partner: { name: "oppx.com", domain: "oppx.com" } })).toBe("oppx.com read your details");
   });
 
   it("starts from the moment it is turned on, not from the history", async () => {
