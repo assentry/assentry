@@ -84,6 +84,8 @@ meAppRouter.put("/device", async (req: AuthedRequest, res) => {
       // Sent by earlier app builds, which rang through a call; still accepted, no longer used.
       voipToken: z.string().min(10).max(4096).nullable().optional(),
       liveStartToken: z.string().min(10).max(4096).nullable().optional(),
+      liveCardToken: z.string().min(10).max(4096).nullable().optional(),
+      liveCardItemId: z.string().max(64).nullable().optional(),
       apnsEnv: z.enum(["sandbox", "production"]).optional(),
       timeZone: z.string().max(64).optional(),
     })
