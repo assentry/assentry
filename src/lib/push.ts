@@ -119,6 +119,15 @@ export async function sendRing(devices: DeviceRow[], m: PushMessage): Promise<bo
             sound: "ring.caf",
             "interruption-level": "time-sensitive",
             "thread-id": m.kind,
+            // Allow and Not now, on the notification itself, so a sign-in can
+            // be answered from the lock screen without opening the app.
+            //
+            // Only a sign-in. It is the one ask with a clean yes or no that a
+            // button can finish: a detail has to be typed in and a permission
+            // renewed. Buttons on those would promise something they cannot
+            // do. The app refuses any other kind for the same reason, so a
+            // category sent by mistake still answers nothing.
+            ...(m.kind === "site" ? { category: "assentry.ring" } : {}),
           },
           assentry: { type: "ring", id: m.id, kind: m.kind, itemId: m.itemId },
         },

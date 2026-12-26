@@ -149,8 +149,12 @@ export async function waitingItems(now: Date, userId?: string): Promise<Waiting[
       agentId: agent?.id ?? null,
       agentName: agent ? agentPhraseAtStart(agent) : null,
       since: s.requestedAt,
-      title: `${agentPhraseAtStart(agent)} wants to sign in to ${siteName(s.partner)}`,
-      body: `Allow this sign-in so ${agentPhrase(agent)} can carry on.`,
+      // The site goes in the body, not the title. A lock screen cuts a title
+      // at about forty characters, and "Your Claude agent wants to sign in to
+      // oppX (oppx.com)" is fifty-three, so the site - the thing actually
+      // being decided about - was the part that disappeared.
+      title: `${agentPhraseAtStart(agent)} wants to sign in`,
+      body: `${siteName(s.partner)}. Allow it so ${agentPhrase(agent)} can carry on.`,
     });
   }
   for (const r of requests) {
@@ -211,7 +215,7 @@ export async function waitingItems(now: Date, userId?: string): Promise<Waiting[
       since: p.requestedAt,
       // "needs its permission renewed" never said whose permission, or what
       // for. The title states the fact; the body says what to do about it.
-      title: `${agentPhraseAtStart(agent)} needs your permission again`,
+      title: `${agentPhraseAtStart(agent)} needs permission`,
       body: p.partner
         ? `Renew it so it can sign in to ${siteName(p.partner)}.`
         : "Renew it so it can carry on.",
