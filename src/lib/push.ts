@@ -21,6 +21,23 @@ export interface PushMessage {
   title: string;
   body: string;
   agentName: string | null;
+  /** A sign-in's lock screen card, when there is one to put up. */
+  card?: LiveCard;
+  /** The person lets this one ring: the card arrives with the ringtone. */
+  ring?: boolean;
+  /** An earlier step already reached them, so their card is already up. */
+  cardShown?: boolean;
+}
+
+/** The fields of the app's WaitingAttributes.ContentState that only the service knows. */
+export interface LiveCard {
+  agent: string;
+  agentShort: string;
+  site: string;
+  domain: string;
+  headline: string;
+  startedAt: Date;
+  deadline: Date;
 }
 
 interface DeviceRow {
@@ -28,6 +45,7 @@ interface DeviceRow {
   platform: string;
   pushToken: string | null;
   voipToken: string | null;
+  liveStartToken?: string | null;
   apnsEnv: string;
 }
 
@@ -46,11 +64,29 @@ function logInstead(kind: string, devices: DeviceRow[], m: PushMessage) {
   console.log(`[push] ${kind} to ${devices.length} phone(s): ${m.title}. ${m.body}`);
 }
 
+/**
+ * A sign-in reaches an iPhone that can take it as one thing on the locked
+ * screen: the card, ringing as it arrives. No notification beside it, and no
+ * second card at a later step. "notify" means this phone gets the ordinary
+ * notification instead: it can't take a card, or Apple wouldn't.
+ */
+async function sendCard(d: DeviceRow, m: PushMessage): Promise<"sent" | "already" | "notify"> {
+  if (!m.card || d.platform !== "ios" || !d.pushToken || !d.liveStartToken) return "notify";
+  if (m.cardShown) return "already";
+  const ok = await apnsSend(d, d.liveStartToken, liveStartPayload({ ...m, card: m.card }), 60, "liveactivity");
+  return ok ? "sent" : "notify";
+}
+
 /** A notification. Urgent ones break through Focus (iPhone) and use the urgent channel (Android). */
 export async function sendAlert(devices: DeviceRow[], m: PushMessage, urgent: boolean): Promise<boolean> {
   if (!devices.length) return false;
   let any = false;
   for (const d of devices) {
+    const card = await sendCard(d, m);
+    if (card !== "notify") {
+      any ||= card === "sent";
+      continue;
+    }
     if (d.platform === "ios" && d.pushToken) {
       const ok = await apnsSend(d, d.pushToken, {
         aps: {
@@ -89,10 +125,41 @@ export async function sendAlert(devices: DeviceRow[], m: PushMessage, urgent: bo
 // The phones stay registered for VoIP, so this one word puts the call back.
 const RING_AS_CALL: boolean = false;
 
+// ActivityKit reads a Date as seconds since 2001, Swift's own reference date.
+const appleDate = (d: Date) => d.getTime() / 1000 - 978_307_200;
+
+/** The push that creates the lock screen card, and rings as it arrives. */
+export function liveStartPayload(m: PushMessage & { card: LiveCard }, now = new Date()) {
+  const { startedAt, deadline, ...words } = m.card;
+  return {
+    aps: {
+      timestamp: Math.floor(now.getTime() / 1000),
+      event: "start",
+      "attributes-type": "WaitingAttributes",
+      attributes: {},
+      "content-state": {
+        ...words,
+        startedAt: appleDate(startedAt),
+        deadline: appleDate(deadline),
+        requestId: m.itemId,
+        opens: "activity",
+        more: 0,
+      },
+      "stale-date": Math.floor(deadline.getTime() / 1000),
+      alert: { title: m.title, body: m.body, sound: m.ring ? "ring.caf" : "default" },
+    },
+  };
+}
+
 export async function sendRing(devices: DeviceRow[], m: PushMessage): Promise<boolean> {
   if (!devices.length) return false;
   let any = false;
   for (const d of devices) {
+    const card = await sendCard(d, m);
+    if (card !== "notify") {
+      any ||= card === "sent";
+      continue;
+    }
     // Only when a ring is meant to arrive as a call: full screen, over the
     // lock screen, ringing. The app shows the request itself once the person
     // answers, so the push carries only what the call screen says.
@@ -119,6 +186,15 @@ export async function sendRing(devices: DeviceRow[], m: PushMessage): Promise<bo
             sound: "ring.caf",
             "interruption-level": "time-sensitive",
             "thread-id": m.kind,
+            // Allow and Not now, on the notification itself, so a sign-in can
+            // be answered from the lock screen without opening the app.
+            //
+            // Only a sign-in. It is the one ask with a clean yes or no that a
+            // button can finish: a detail has to be typed in and a permission
+            // renewed. Buttons on those would promise something they cannot
+            // do. The app refuses any other kind for the same reason, so a
+            // category sent by mistake still answers nothing.
+            ...(m.kind === "site" ? { category: "assentry.ring" } : {}),
           },
           assentry: { type: "ring", id: m.id, kind: m.kind, itemId: m.itemId },
         },
@@ -160,7 +236,7 @@ async function apnsSend(
   expiresIn = 3600,
   // A ring goes as a VoIP push, which is what lets it take over a locked phone
   // as a call. Apple keeps that on its own topic and refuses it on any other.
-  pushType: "alert" | "voip" = "alert",
+  pushType: "alert" | "voip" | "liveactivity" = "alert",
 ): Promise<boolean> {
   const cfg = apns();
   if (!cfg) {
@@ -178,7 +254,12 @@ async function apnsSend(
       ":method": "POST",
       ":path": `/3/device/${token}`,
       authorization: `bearer ${apnsBearer(cfg)}`,
-      "apns-topic": pushType === "voip" ? `${cfg.bundleId}.voip` : cfg.bundleId,
+      "apns-topic":
+        pushType === "voip"
+          ? `${cfg.bundleId}.voip`
+          : pushType === "liveactivity"
+            ? `${cfg.bundleId}.push-type.liveactivity`
+            : cfg.bundleId,
       "apns-push-type": pushType,
       "apns-priority": "10",
       "apns-expiration": String(Math.floor(Date.now() / 1000) + expiresIn),
@@ -194,7 +275,15 @@ async function apnsSend(
       // The phone no longer has this address: stop using it.
       if (status === 410 || /BadDeviceToken|Unregistered|DeviceTokenNotForTopic/.test(text)) {
         await prisma.device
-          .update({ where: { id: device.id }, data: pushType === "voip" ? { voipToken: null } : { pushToken: null } })
+          .update({
+            where: { id: device.id },
+            data:
+              pushType === "voip"
+                ? { voipToken: null }
+                : pushType === "liveactivity"
+                  ? { liveStartToken: null }
+                  : { pushToken: null },
+          })
           .catch(() => {});
       } else if (process.env.NODE_ENV !== "test") {
         console.error(`[push] Apple said ${status}: ${text}`);

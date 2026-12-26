@@ -2,7 +2,7 @@ import { ASK_TTL_MS } from "./askWindow";
 import { sendEmail } from "./mailer";
 import { prisma } from "./prisma";
 import { fieldDefFor } from "./profile";
-import { sendAlert, sendRing, type PushMessage } from "./push";
+import { sendAlert, sendRing, type LiveCard, type PushMessage } from "./push";
 
 // Reaching the person when an agent is waiting on them.
 //
@@ -56,6 +56,8 @@ export interface Waiting {
   agentId: string | null;
   agentName: string | null;
   since: Date;
+  /** Sign-ins only. */
+  card?: LiveCard;
   title: string;
   body: string;
 }
@@ -106,6 +108,26 @@ export function siteName(p: { name: string | null; domain: string | null } | nul
   return `${name} (${domain})`;
 }
 
+/** What the lock screen card says, worded as the app words it (lib/data/live.dart there). */
+export function liveCard(
+  agent: { platform: string; label: string | null } | null,
+  partner: { name: string | null; domain: string | null },
+  requestedAt: Date,
+): LiveCard {
+  const who = agentPhraseAtStart(agent);
+  const label = agent?.label?.trim() ?? "";
+  const domain = partner.domain?.trim() ?? "";
+  return {
+    agent: label && !who.toLowerCase().includes(label.toLowerCase()) ? `${who} (${label})` : who,
+    agentShort: (agent && PLATFORM_NAMES[agent.platform]) || "Agent",
+    site: partner.name?.trim() || domain || "a site",
+    domain,
+    headline: `wants to sign in to ${siteName(partner)}`,
+    startedAt: requestedAt,
+    deadline: new Date(requestedAt.getTime() + ASK_TTL_MS),
+  };
+}
+
 /** Everything agents are waiting on, for one person or for everyone. */
 export async function waitingItems(now: Date, userId?: string): Promise<Waiting[]> {
   const since = new Date(now.getTime() - WINDOW_MS);
@@ -149,8 +171,13 @@ export async function waitingItems(now: Date, userId?: string): Promise<Waiting[
       agentId: agent?.id ?? null,
       agentName: agent ? agentPhraseAtStart(agent) : null,
       since: s.requestedAt,
-      title: `${agentPhraseAtStart(agent)} wants to sign in to ${siteName(s.partner)}`,
-      body: `Allow this sign-in so ${agentPhrase(agent)} can carry on.`,
+      // The site goes in the body, not the title. A lock screen cuts a title
+      // at about forty characters, and "Your Claude agent wants to sign in to
+      // oppX (oppx.com)" is fifty-three, so the site - the thing actually
+      // being decided about - was the part that disappeared.
+      title: `${agentPhraseAtStart(agent)} wants to sign in`,
+      body: `${siteName(s.partner)}. Allow it so ${agentPhrase(agent)} can carry on.`,
+      card: liveCard(agent, s.partner, s.requestedAt),
     });
   }
   for (const r of requests) {
@@ -211,7 +238,7 @@ export async function waitingItems(now: Date, userId?: string): Promise<Waiting[
       since: p.requestedAt,
       // "needs its permission renewed" never said whose permission, or what
       // for. The title states the fact; the body says what to do about it.
-      title: `${agentPhraseAtStart(agent)} needs your permission again`,
+      title: `${agentPhraseAtStart(agent)} needs permission`,
       body: p.partner
         ? `Renew it so it can sign in to ${siteName(p.partner)}.`
         : "Renew it so it can carry on.",
@@ -301,7 +328,8 @@ export async function runReach(now = new Date()): Promise<{ sent: number }> {
     }
     const top = fresh.filter((f) => f.step !== "email").sort((a, b) => ORDER.indexOf(b.step) - ORDER.indexOf(a.step))[0];
     if (top) {
-      const delivered = await deliver(top.step, top.id, item);
+      const rings = user.reachRing && (agent?.mayRing ?? true) && !quiet;
+      const delivered = await deliver(top.step, top.id, item, rings);
       await record(top.id, top.step, item, delivered);
       sent++;
     }
@@ -323,7 +351,7 @@ export async function runReach(now = new Date()): Promise<{ sent: number }> {
 
 const webBase = () => (process.env.WEB_BASE_URL || "https://assentry.io").replace(/\/+$/, "");
 
-async function deliver(step: Step, nudgeId: string, item: Waiting): Promise<boolean> {
+async function deliver(step: Step, nudgeId: string, item: Waiting, rings: boolean): Promise<boolean> {
   const devices = await prisma.device.findMany({ where: { userId: item.userId, appSession: { revokedAt: null } } });
   const message: PushMessage = {
     id: nudgeId,
@@ -332,6 +360,16 @@ async function deliver(step: Step, nudgeId: string, item: Waiting): Promise<bool
     title: item.title,
     body: item.body,
     agentName: item.agentName,
+    card: item.card,
+    ring: rings,
+    cardShown: item.card
+      ? Boolean(
+          await prisma.nudge.findFirst({
+            where: { kind: item.kind, ref: item.ref, delivered: true, step: { not: "email" }, id: { not: nudgeId } },
+            select: { id: true },
+          }),
+        )
+      : false,
   };
   if (isRing(step)) return sendRing(devices, message);
   return sendAlert(devices, message, step === "urgent");
