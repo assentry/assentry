@@ -1,6 +1,7 @@
 import crypto from "crypto";
 import { Router } from "express";
 import { z } from "zod";
+import { RING_TONES } from "../lib/push";
 import { prisma } from "../lib/prisma";
 import { deleteFile, publicBaseUrl } from "../lib/profile";
 import { activeRings, answerRing, RING_EVERY_CHOICES } from "../lib/reach";
@@ -84,6 +85,7 @@ meAppRouter.put("/device", async (req: AuthedRequest, res) => {
       // Sent by earlier app builds, which rang through a call; still accepted, no longer used.
       voipToken: z.string().min(10).max(4096).nullable().optional(),
       liveStartToken: z.string().min(10).max(4096).nullable().optional(),
+      liveQuiet: z.boolean().optional(),
       liveCardToken: z.string().min(10).max(4096).nullable().optional(),
       liveCardItemId: z.string().max(64).nullable().optional(),
       apnsEnv: z.enum(["sandbox", "production"]).optional(),
@@ -139,6 +141,7 @@ meAppRouter.put("/reach", async (req: AuthedRequest, res) => {
       urgentAfter: minutes.optional(),
       ring: z.boolean().optional(),
       ringEvery: z.number().int().refine((n) => (RING_EVERY_CHOICES as readonly number[]).includes(n)).optional(),
+      ringTone: z.enum(RING_TONES).optional(),
       email: z.boolean().optional(),
       emailAfter: minutes.optional(),
       quietStart: clock.nullable().optional(),
@@ -164,6 +167,7 @@ meAppRouter.put("/reach", async (req: AuthedRequest, res) => {
       reachUrgentAfter: urgentAfter,
       reachRing: d.ring ?? current.reachRing,
       reachRingEvery: d.ringEvery ?? current.reachRingEvery,
+      reachRingTone: d.ringTone ?? current.reachRingTone,
       reachEmail: d.email ?? current.reachEmail,
       reachEmailAfter: emailAfter,
       reachQuietStart: quietStart,
@@ -198,6 +202,7 @@ async function reachView(userId: string) {
     ring: u.reachRing,
     ringEvery: u.reachRingEvery,
     ringEveryChoices: RING_EVERY_CHOICES,
+    ringTone: u.reachRingTone,
     email: u.reachEmail,
     emailAfter: u.reachEmailAfter,
     quietStart: u.reachQuietStart,

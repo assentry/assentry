@@ -1,11 +1,14 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const ringCardAgain = vi.fn(async (..._args: unknown[]) => {});
+const showCardAgain = vi.fn(async (..._args: unknown[]) => {});
 vi.mock("../src/lib/push", async (orig) => ({
   ...(await orig<typeof import("../src/lib/push")>()),
   ringCardAgain: (...args: unknown[]) => ringCardAgain(...args),
+  showCardAgain: (...args: unknown[]) => showCardAgain(...args),
 }));
-import { keepRinging, RING_AGAIN_TIMES, waitingItems } from "../src/lib/reach";
+import { liveQuietPayload, liveStartPayload } from "../src/lib/push";
+import { keepCardDown, keepRinging, RING_AGAIN_TIMES, SHOW_AGAIN_TIMES, waitingItems } from "../src/lib/reach";
 import { connectAgent, createSite, prisma, resetDb, signUpDeveloper, signUpUser } from "./helpers";
 
 beforeEach(async () => {
@@ -39,5 +42,22 @@ describe("a ring on the lock screen card", () => {
       await prisma.siteApproval.update({ where: { id: approval.id }, data: { allowedAt: new Date() } });
     });
     expect(ringCardAgain).not.toHaveBeenCalled();
+  });
+});
+
+describe("a new card", () => {
+  it("is shown again without a sound while nobody has answered", async () => {
+    const { item, message } = await waitingSignIn();
+    await keepCardDown(item, message, async () => {});
+    expect(showCardAgain).toHaveBeenCalledTimes(SHOW_AGAIN_TIMES);
+    expect(liveQuietPayload({ ...message, card: message.card! }).aps.alert.sound).toBe("silence.caf");
+  });
+
+  it("rings with the tone the person chose", async () => {
+    const { message } = await waitingSignIn();
+    const sound = (tone?: string) => liveStartPayload({ ...message, card: message.card!, tone }).aps.alert.sound;
+    expect(sound("bell")).toBe("tone_bell.caf");
+    expect(sound("chime")).toBe("ring.caf");
+    expect(sound(undefined)).toBe("ring.caf");
   });
 });

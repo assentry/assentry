@@ -25,6 +25,8 @@ export interface PushMessage {
   card?: LiveCard;
   /** The person lets this one ring: the card arrives with the ringtone. */
   ring?: boolean;
+  /** The tone the person chose; chime unless they changed it. */
+  tone?: string;
   /** An earlier step already reached them, so their card is already up. */
   cardShown?: boolean;
 }
@@ -50,6 +52,7 @@ interface DeviceRow {
   liveStartToken?: string | null;
   liveCardToken?: string | null;
   liveCardItemId?: string | null;
+  liveQuiet?: boolean;
   apnsEnv: string;
 }
 
@@ -107,6 +110,23 @@ export async function ringCardAgain(devices: DeviceRow[], m: PushMessage): Promi
   }
 }
 
+/**
+ * Drops the card down again without a sound. iPhone shows it for only a few
+ * seconds per alert, so a few of these keep it in front of them longer.
+ */
+export async function showCardAgain(devices: DeviceRow[], m: PushMessage): Promise<void> {
+  if (!m.card) return;
+  for (const d of devices) {
+    if (d.platform !== "ios" || !d.liveQuiet || !d.liveCardToken || d.liveCardItemId !== m.itemId) continue;
+    await apnsSend(d, d.liveCardToken, liveQuietPayload({ ...m, card: m.card }), 30, "liveactivity");
+  }
+}
+
+export function liveQuietPayload(m: PushMessage & { card: LiveCard }, now = new Date()) {
+  const { aps } = liveRingPayload(m, now);
+  return { aps: { ...aps, alert: { ...aps.alert, sound: "silence.caf" } } };
+}
+
 /** A notification. Urgent ones break through Focus (iPhone) and use the urgent channel (Android). */
 export async function sendAlert(devices: DeviceRow[], m: PushMessage, urgent: boolean): Promise<boolean> {
   if (!devices.length) return false;
@@ -155,6 +175,13 @@ export async function sendAlert(devices: DeviceRow[], m: PushMessage, urgent: bo
 // The phones stay registered for VoIP, so this one word puts the call back.
 const RING_AS_CALL: boolean = false;
 
+/** The tones the app carries. */
+export const RING_TONES = ["chime", "bell", "pulse", "marimba", "alert"] as const;
+
+// Chime keeps the file name every build of the app has, so an older one still rings.
+const toneFile = (tone?: string) =>
+  tone && tone !== "chime" && (RING_TONES as readonly string[]).includes(tone) ? `tone_${tone}.caf` : "ring.caf";
+
 // ActivityKit reads a Date as seconds since 2001, Swift's own reference date.
 const appleDate = (d: Date) => d.getTime() / 1000 - 978_307_200;
 
@@ -176,7 +203,7 @@ export function liveStartPayload(m: PushMessage & { card: LiveCard }, now = new 
         more: 0,
       },
       "stale-date": Math.floor(deadline.getTime() / 1000),
-      alert: { title: m.title, body: m.body, sound: m.ring ? "ring.caf" : "default" },
+      alert: { title: m.title, body: m.body, sound: m.ring ? toneFile(m.tone) : "default" },
     },
   };
 }
@@ -217,7 +244,7 @@ export async function sendRing(devices: DeviceRow[], m: PushMessage): Promise<bo
         {
           aps: {
             alert: { title: m.title, body: m.body },
-            sound: "ring.caf",
+            sound: toneFile(m.tone),
             "interruption-level": "time-sensitive",
             "thread-id": m.kind,
             // Allow and Not now, on the notification itself, so a sign-in can
