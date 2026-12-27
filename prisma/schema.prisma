@@ -34,6 +34,7 @@ model User {
   reachUrgentAfter Int     @default(10)
   reachRing        Boolean @default(false)
   reachRingEvery   Int     @default(3)
+  reachRingTone    String  @default("chime")
   reachEmail       Boolean @default(false)
   reachEmailAfter  Int     @default(60)
   reachQuietStart  String?
@@ -532,6 +533,7 @@ model Device {
   // on a phone whose app isn't running.
   liveStartToken String?
   // The card now on that phone, so it can be rung without putting up anything new.
+  liveQuiet      Boolean  @default(false) // the build can be alerted without a sound
   liveCardToken  String?
   liveCardItemId String?
   // "sandbox" for development builds, "production" for store builds (iOS).

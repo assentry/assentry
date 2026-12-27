@@ -2,7 +2,7 @@ import { ASK_TTL_MS } from "./askWindow";
 import { sendEmail } from "./mailer";
 import { prisma } from "./prisma";
 import { fieldDefFor } from "./profile";
-import { ringCardAgain, sendAlert, sendRing, type LiveCard, type PushMessage } from "./push";
+import { ringCardAgain, sendAlert, sendRing, showCardAgain, type LiveCard, type PushMessage } from "./push";
 
 // Reaching the person when an agent is waiting on them.
 //
@@ -367,7 +367,7 @@ export async function runReach(now = new Date()): Promise<{ sent: number }> {
     const top = fresh.filter((f) => f.step !== "email").sort((a, b) => ORDER.indexOf(b.step) - ORDER.indexOf(a.step))[0];
     if (top) {
       const rings = user.reachRing && (agent?.mayRing ?? true) && !quiet;
-      const delivered = await deliver(top.step, top.id, item, rings);
+      const delivered = await deliver(top.step, top.id, item, rings, user.reachRingTone);
       await record(top.id, top.step, item, delivered);
       sent++;
     }
@@ -389,7 +389,7 @@ export async function runReach(now = new Date()): Promise<{ sent: number }> {
 
 const webBase = () => (process.env.WEB_BASE_URL || "https://assentry.io").replace(/\/+$/, "");
 
-async function deliver(step: Step, nudgeId: string, item: Waiting, rings: boolean): Promise<boolean> {
+async function deliver(step: Step, nudgeId: string, item: Waiting, rings: boolean, tone: string): Promise<boolean> {
   const devices = await prisma.device.findMany({ where: { userId: item.userId, appSession: { revokedAt: null } } });
   const message: PushMessage = {
     id: nudgeId,
@@ -401,6 +401,7 @@ async function deliver(step: Step, nudgeId: string, item: Waiting, rings: boolea
     card: item.card,
     // The tone is for a ring step: a card arriving at first is quiet.
     ring: rings && isRing(step),
+    tone,
     cardShown: item.card
       ? Boolean(
           await prisma.nudge.findFirst({
@@ -418,7 +419,12 @@ async function deliver(step: Step, nudgeId: string, item: Waiting, rings: boolea
     }
     return rang;
   }
-  return sendAlert(devices, message, step === "urgent");
+  const sent = await sendAlert(devices, message, step === "urgent");
+  // The card has just arrived: keep it in front of them a little longer.
+  if (sent && message.card && !message.cardShown) {
+    void keepCardDown(item, message).catch((err) => console.error("[reach] show again", err));
+  }
+  return sent;
 }
 
 /** How many more times a card rings after the first, and how far apart. */
@@ -427,15 +433,35 @@ export const RING_AGAIN_GAP_MS = 3_000;
 
 const pause = (ms: number) => new Promise<void>((done) => setTimeout(done, ms));
 
+/** How many silent alerts follow a new card, and how far apart: about 20 seconds. */
+export const SHOW_AGAIN_TIMES = 5;
+export const SHOW_AGAIN_GAP_MS = 4_000;
+
+export async function keepCardDown(item: Waiting, message: PushMessage, wait = pause): Promise<void> {
+  await whileWaiting(item, message, SHOW_AGAIN_TIMES, SHOW_AGAIN_GAP_MS, showCardAgain, wait);
+}
+
 /** Makes one ring long enough to notice, and stops as soon as they've answered. */
 export async function keepRinging(item: Waiting, message: PushMessage, wait = pause): Promise<void> {
-  for (let i = 0; i < RING_AGAIN_TIMES; i++) {
-    await wait(RING_AGAIN_GAP_MS);
+  await whileWaiting(item, message, RING_AGAIN_TIMES, RING_AGAIN_GAP_MS, ringCardAgain, wait);
+}
+
+/** Sends to the card again and again, until answered, expired or done. */
+async function whileWaiting(
+  item: Waiting,
+  message: PushMessage,
+  times: number,
+  gap: number,
+  send: typeof ringCardAgain,
+  wait: typeof pause,
+): Promise<void> {
+  for (let i = 0; i < times; i++) {
+    await wait(gap);
     if (!message.card || message.card.deadline.getTime() <= Date.now()) return;
     if (!(await waitingItems(new Date(), item.userId)).some((w) => w.ref === item.ref)) return;
-    // Read afresh: the phone may have signed out, or given a new address.
+    // Read afresh: the phone may have only now given the card's address.
     const devices = await prisma.device.findMany({ where: { userId: item.userId, appSession: { revokedAt: null } } });
-    await ringCardAgain(devices, message);
+    await send(devices, message);
   }
 }
 
