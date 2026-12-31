@@ -114,7 +114,7 @@ export async function setDetail(userToken: string, key: string, value: unknown) 
   const res = await api()
     .put(`/me/profile/values/${encodeURIComponent(key)}`)
     .set("Authorization", `Bearer ${userToken}`)
-    .send({ value });
+    .send({ value, approved: true });
   if (res.status !== 200) throw new Error(`set ${key} failed: ${res.status} ${JSON.stringify(res.body)}`);
 }
 

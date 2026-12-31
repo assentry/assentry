@@ -60,8 +60,8 @@ linkRouter.get("/authorize", async (req, res) => {
         <form method="post" action="/link/login">
           ${hidden}
           ${csrfField(req, res)}
-          <label>Email</label><input name="email" type="email" required>
-          <label>Password</label><input name="password" type="password" required>
+          <label for="email">Email</label><input id="email" name="email" type="email" autocomplete="email" required>
+          <label for="password">Password</label><input id="password" name="password" type="password" autocomplete="current-password" required>
           <button class="approve" type="submit">Log in</button>
         </form>`
       )
@@ -72,8 +72,8 @@ linkRouter.get("/authorize", async (req, res) => {
   res.send(
     page(
       "Confirm your identity",
-      `<p class="hint"><strong>${escapeHtml(partner.name)}</strong> wants to confirm that your account there belongs to you. This doesn't grant any new permission. It just links your existing account to your Assentry identity.</p>
-      <p class="hint">Signed in to Assentry as <strong>${escapeHtml(sessionUser?.email ?? "")}</strong>. Only confirm if that's you.</p>
+      `<p><strong>${escapeHtml(partner.name)}</strong> wants to confirm that your account there belongs to you. This doesn't grant any new permission. It just links your existing account to your Assentry identity.</p>
+      <div class="facts"><p>Signed in to Assentry as <strong>${escapeHtml(sessionUser?.email ?? "")}</strong>. Only confirm if that's you.</p></div>
       <form method="post" action="/link/authorize">
         ${hidden}
         ${csrfField(req, res)}
@@ -117,8 +117,8 @@ linkRouter.post("/login", async (req, res) => {
           <form method="post" action="/link/login">
             ${hiddenLinkFields(linkParams)}
             ${csrfField(req, res)}
-            <label>Email</label><input name="email" type="email" required>
-            <label>Password</label><input name="password" type="password" required>
+            <label for="email">Email</label><input id="email" name="email" type="email" autocomplete="email" required>
+            <label for="password">Password</label><input id="password" name="password" type="password" autocomplete="current-password" required>
             <button class="approve" type="submit">Log in</button>
           </form>`
         )

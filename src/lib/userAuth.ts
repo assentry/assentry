@@ -12,6 +12,9 @@ export interface UserSession {
   // developer accounts existed). Developer sessions set this to
   // "developer" and are rejected here. See lib/developerAuth.ts.
   kind?: string;
+  // Set on tokens from the Assentry app (lib/appSessions.ts): the app
+  // session they belong to, so signing that phone out stops them at once.
+  sid?: string;
 }
 
 export function signUserSession(userId: string, sessionVersion: number): string {
@@ -22,6 +25,7 @@ export function signUserSession(userId: string, sessionVersion: number): string 
 
 export interface AuthedRequest extends Request {
   userId?: string;
+  appSessionId?: string;
 }
 
 // Session auth for the personal app (consent UI). Deliberately separate
@@ -45,6 +49,14 @@ export async function requireUser(req: AuthedRequest, res: Response, next: NextF
   const user = await prisma.user.findUnique({ where: { id: payload.sub }, select: { sessionVersion: true } });
   if (!user || user.sessionVersion !== (payload.v ?? 0)) {
     return res.status(401).json({ error: "invalid or expired session" });
+  }
+  if (payload.sid !== undefined) {
+    const session = await prisma.appSession.findFirst({
+      where: { id: payload.sid, userId: payload.sub, revokedAt: null },
+      select: { id: true },
+    });
+    if (!session) return res.status(401).json({ error: "invalid or expired session" });
+    req.appSessionId = session.id;
   }
   req.userId = payload.sub;
   next();

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { api } from "../lib/api";
 import { Badge, Button, Card, EmptyState } from "./ui";
 
@@ -22,6 +22,17 @@ interface SiteRow {
   allowedAt: string | null;
 }
 
+interface Group {
+  key: string;
+  site: { name: string; domain: string | null };
+  allowed: SiteRow | null;
+  signIns: SignIn[];
+}
+
+function when(iso: string): string {
+  return new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+}
+
 function ago(iso: string): string {
   const s = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 1000));
   if (s < 60) return "just now";
@@ -34,7 +45,10 @@ function ago(iso: string): string {
 
 export function SignInsPanel({ onSitesChanged }: { onSitesChanged?: () => void }) {
   const [signIns, setSignIns] = useState<SignIn[] | null>(null);
-  const [sites, setSites] = useState<{ pending: SiteRow[]; allowed: SiteRow[] } | null>(null);
+  const [sites, setSites] = useState<{
+    pending: SiteRow[];
+    allowed: SiteRow[];
+  } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [ending, setEnding] = useState<string | null>(null);
   const [busySite, setBusySite] = useState<string | null>(null);
@@ -85,15 +99,37 @@ export function SignInsPanel({ onSitesChanged }: { onSitesChanged?: () => void }
     }
   }
 
+  // One entry per site: the site you allowed, with the sign-ins made to it.
+  const groups = useMemo(() => {
+    const keyOf = (site: { name: string; domain: string | null }) => site.domain ?? site.name;
+    const map = new Map<string, Group>();
+    for (const a of sites?.allowed ?? [])
+      map.set(keyOf(a.site), {
+        key: keyOf(a.site),
+        site: a.site,
+        allowed: a,
+        signIns: [],
+      });
+    for (const si of signIns ?? []) {
+      const k = keyOf(si.site);
+      if (!map.has(k)) map.set(k, { key: k, site: si.site, allowed: null, signIns: [] });
+      map.get(k)!.signIns.push(si);
+    }
+    const latest = (g: Group) =>
+      Math.max(
+        g.allowed?.allowedAt ? new Date(g.allowed.allowedAt).getTime() : 0,
+        ...g.signIns.map((si) => new Date(si.signedInAt).getTime()),
+      );
+    return [...map.values()].sort((a, b) => latest(b) - latest(a));
+  }, [sites, signIns]);
+
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-semibold text-white">Sign-ins</h1>
-        <p className="mt-1 text-sm text-slate-400">
-          Every time one of your agents signed in to a website for you. If you don&apos;t recognise one, end it: the
-          site signs the agent out on its next page.
-        </p>
-      </div>
+      <p className="text-sm text-slate-400">
+        The sites your agents use for you, and every time they signed in. End a sign-in you don&apos;t recognise and the
+        site signs the agent out on its next page. Remove a site to sign your agents out of it and stop it getting your
+        details; you&apos;re asked again if an agent goes back.
+      </p>
       {sites && sites.pending.length > 0 && (
         <Card>
           <h2 className="text-base font-semibold text-white">Waiting for you</h2>
@@ -132,64 +168,73 @@ export function SignInsPanel({ onSitesChanged }: { onSitesChanged?: () => void }
       )}
 
       <Card>
+        <h2 className="mb-4 text-base font-semibold text-white">Sites you&apos;ve allowed</h2>
         {error ? (
           <p className="text-sm text-rose-300">{error}</p>
-        ) : signIns === null ? (
+        ) : signIns === null || sites === null ? (
           <div className="h-24 animate-pulse rounded-xl bg-white/5" />
-        ) : signIns.length === 0 ? (
-          <EmptyState>No sign-ins yet.</EmptyState>
+        ) : groups.length === 0 ? (
+          <EmptyState>No sites yet. When you allow a site your agent wants to sign in to, it shows up here.</EmptyState>
         ) : (
           <ul className="divide-y divide-white/10">
-            {signIns.map((s) => (
-              <li key={s.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
-                <div className="min-w-0">
-                  <p className="font-medium text-white">
-                    {s.agent.label || s.agent.platform} signed in to {s.site.name}
-                  </p>
-                  <p className="text-xs text-slate-400">
-                    {s.site.domain} · {ago(s.signedInAt)}
-                    {s.endedAt && ` · ended ${ago(s.endedAt)}`}
-                  </p>
-                </div>
-                <div className="flex items-center gap-3">
-                  <Badge tone={s.active ? "success" : "neutral"}>{s.active ? "Active" : "Ended"}</Badge>
-                  {s.active && (
-                    <Button variant="danger" onClick={() => end(s.id)} disabled={ending === s.id}>
-                      {ending === s.id ? "Ending…" : "End"}
+            {groups.map((g) => (
+              <li key={g.key} className="py-4 first:pt-0 last:pb-0">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="font-medium text-white">{g.site.name}</p>
+                    <p className="text-xs text-slate-400">
+                      {g.site.domain}
+                      {g.allowed?.allowedAt
+                        ? ` · allowed on ${when(g.allowed.allowedAt)}`
+                        : g.allowed
+                          ? ""
+                          : " · removed, you'll be asked again"}
+                    </p>
+                  </div>
+                  {g.allowed && (
+                    <Button
+                      variant="danger"
+                      onClick={() => decide(g.allowed!.id, "remove")}
+                      disabled={busySite === g.allowed.id}
+                    >
+                      {busySite === g.allowed.id ? "Removing…" : "Remove site"}
                     </Button>
                   )}
                 </div>
+                {g.signIns.length === 0 ? (
+                  <p className="mt-2 text-xs text-slate-500">No sign-ins yet.</p>
+                ) : (
+                  <ul className="mt-3 space-y-2">
+                    {g.signIns.map((si) => (
+                      <li
+                        key={si.id}
+                        className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-white/[0.03] px-3 py-2"
+                      >
+                        <div className="min-w-0 text-sm">
+                          <span className="text-slate-200">Signed in on {when(si.signedInAt)}</span>
+                          <span className="text-xs text-slate-500">
+                            {" "}
+                            · {si.agent.label || si.agent.platform}
+                            {si.endedAt && ` · ended ${when(si.endedAt)}`}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <Badge tone={si.active ? "success" : "neutral"}>{si.active ? "Active" : "Ended"}</Badge>
+                          {si.active && (
+                            <Button variant="danger" onClick={() => end(si.id)} disabled={ending === si.id}>
+                              {ending === si.id ? "Ending…" : "End"}
+                            </Button>
+                          )}
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                )}
               </li>
             ))}
           </ul>
         )}
       </Card>
-
-      {sites && sites.allowed.length > 0 && (
-        <Card>
-          <h2 className="text-base font-semibold text-white">Sites you&apos;ve allowed</h2>
-          <p className="mt-1 text-sm text-slate-400">
-            Removing a site signs your agents out of it and stops it getting your details. You&apos;re asked again if
-            an agent goes back.
-          </p>
-          <ul className="mt-3 divide-y divide-white/10">
-            {sites.allowed.map((a) => (
-              <li key={a.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
-                <div className="min-w-0">
-                  <p className="font-medium text-white">{a.site.name}</p>
-                  <p className="text-xs text-slate-400">
-                    {a.site.domain}
-                    {a.allowedAt && ` · allowed ${ago(a.allowedAt)}`}
-                  </p>
-                </div>
-                <Button variant="danger" onClick={() => decide(a.id, "remove")} disabled={busySite === a.id}>
-                  {busySite === a.id ? "Removing…" : "Remove"}
-                </Button>
-              </li>
-            ))}
-          </ul>
-        </Card>
-      )}
     </div>
   );
 }

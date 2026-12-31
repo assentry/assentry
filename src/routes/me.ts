@@ -4,6 +4,8 @@ import { z } from "zod";
 import { FIELD_TYPES, GENERIC_FILE_RULES, personKey, STANDARD_FIELDS, TYPE_FORMATS, type FieldDef, type FileValue } from "../lib/fields";
 import { confirmEmailVerification, sharedEmailStatus, startEmailVerification } from "../lib/emailVerification";
 import { EmailNotConfiguredError, EmailSendError } from "../lib/mailer";
+import { declinePermissionRequest } from "../lib/permissionRequest";
+import { ASK_EXPIRED_ERROR, ASK_TTL_MS, askExpired } from "../lib/askWindow";
 import { prisma } from "../lib/prisma";
 import {
   deleteFile,
@@ -105,7 +107,7 @@ meRouter.post("/email-verification/confirm", async (req: AuthedRequest, res) => 
 /** Open site requests, for the notice list and badge. */
 async function openRequests(userId: string) {
   const rows = await prisma.fieldRequest.findMany({
-    where: { userId, resolvedAt: null },
+    where: { userId, resolvedAt: null, requestedAt: { gte: new Date(Date.now() - ASK_TTL_MS) } },
     include: { partner: { select: { id: true, name: true, domain: true } } },
     orderBy: { createdAt: "desc" },
   });
@@ -121,26 +123,79 @@ async function openRequests(userId: string) {
       type: def.type,
       required: r.required,
       site: r.partner,
-      // "fill": nothing entered yet; "share": filled in, just needs the OK to share with this site.
-      action: value?.status === "confirmed" ? "share" : "fill",
+      // "fill": nothing entered yet; "share": filled in, just needs the OK to share with this site;
+      // "approve": filled in but the person hasn't approved sharing it at all.
+      action: value?.status === "confirmed" ? "share" : value?.status === "held" ? "approve" : "fill",
       createdAt: r.createdAt,
     });
   }
   return out;
 }
 
+/** Agents waiting on the person for a permission (it ran out, was revoked, or never set up). */
+async function openPermissionRequests(userId: string) {
+  const rows = await prisma.permissionRequest.findMany({
+    where: {
+      userId,
+      answeredAt: null,
+      declinedAt: null,
+      requestedAt: { gte: new Date(Date.now() - ASK_TTL_MS) },
+      agent: { revokedAt: null },
+    },
+    include: {
+      agent: { select: { id: true, label: true, platform: true } },
+      partner: { select: { name: true, domain: true } },
+    },
+    orderBy: { requestedAt: "desc" },
+  });
+  const latest = await prisma.grant.findMany({
+    where: { agentId: { in: rows.map((r) => r.agentId) } },
+    orderBy: { expiresAt: "desc" },
+  });
+  return rows.map((r) => {
+    // The permission to renew: the one that ended last (none if it never had one).
+    const grant = latest.find((g) => g.agentId === r.agentId) ?? null;
+    return {
+      id: r.id,
+      agent: r.agent,
+      site: r.partner ? { name: r.partner.name, domain: r.partner.domain } : null,
+      grant,
+      requestedAt: r.requestedAt,
+    };
+  });
+}
+
 meRouter.get("/notices", async (req: AuthedRequest, res) => {
-  const [requests, suggestions, sites] = await Promise.all([
+  const [requests, suggestions, sites, permissions] = await Promise.all([
     openRequests(req.userId!),
     prisma.profileValue.count({ where: { userId: req.userId!, status: "suggested" } }),
-    prisma.siteApproval.count({ where: { userId: req.userId!, allowedAt: null, declinedAt: null } }),
+    prisma.siteApproval.count({
+      where: { userId: req.userId!, allowedAt: null, declinedAt: null, requestedAt: { gte: new Date(Date.now() - ASK_TTL_MS) } },
+    }),
+    openPermissionRequests(req.userId!),
   ]);
-  // `count` is for the Profile badge; `sites` for the Sign-ins badge.
-  res.json({ requests, suggestions, count: requests.length + suggestions, sites });
+  // `count` is for the Profile badge; `sites` for the Activity badge; `permissions`
+  // are agents waiting for the person to renew (or set up) their permission.
+  res.json({ requests, suggestions, count: requests.length + suggestions, sites, permissions });
+});
+
+/** "Not now" on a permission request: the sign-in it held is refused, and the agent told. */
+meRouter.post("/permission-requests/:id/decline", async (req: AuthedRequest, res) => {
+  const row = await prisma.permissionRequest.findFirst({
+    where: { id: req.params.id, userId: req.userId!, answeredAt: null, declinedAt: null },
+    select: { requestedAt: true },
+  });
+  if (row && askExpired(row.requestedAt)) {
+    return res.status(409).json({ error: ASK_EXPIRED_ERROR });
+  }
+  const ok = await declinePermissionRequest(req.userId!, req.params.id);
+  if (!ok) return res.status(404).json({ error: "nothing waiting" });
+  res.json({ ok: true });
 });
 
 meRouter.put("/profile/values/:key", async (req: AuthedRequest, res) => {
-  const result = await setValue(req.userId!, req.params.key, req.body?.value, { source: "person" });
+  const approved = typeof req.body?.approved === "boolean" ? req.body.approved : undefined;
+  const result = await setValue(req.userId!, req.params.key, req.body?.value, { source: "person", approved });
   if (!result.ok) return res.status(result.status ?? 400).json({ error: result.error });
   const value = await prisma.profileValue.findUnique({ where: { userId_key: { userId: req.userId!, key: req.params.key } } });
   res.json({ value: value?.value });
@@ -162,10 +217,31 @@ meRouter.post("/profile/values/:key/confirm", async (req: AuthedRequest, res) =>
   res.json({ ok: true });
 });
 
+/**
+ * The Approved / Not approved switch. Approved values can be shared with sites
+ * the person allows; not approved ones are kept but never shared. Approving
+ * one is consent for the sites waiting on it, as filling it in would be.
+ */
+meRouter.post("/profile/values/:key/approval", async (req: AuthedRequest, res) => {
+  const parsed = z.object({ approved: z.boolean() }).safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: "say whether it's approved" });
+  const value = await prisma.profileValue.findUnique({ where: { userId_key: { userId: req.userId!, key: req.params.key } } });
+  if (!value) return res.status(404).json({ error: "nothing saved for this detail" });
+  const status = parsed.data.approved ? "confirmed" : "held";
+  if (value.status !== status) {
+    await prisma.profileValue.update({ where: { id: value.id }, data: { status } });
+    if (status === "confirmed") await resolveRequests(req.userId!, req.params.key);
+  }
+  res.json({ approved: parsed.data.approved });
+});
+
 /** "Share" on a request for a detail already filled in: consent for that one site. */
 meRouter.post("/requests/:id/share", async (req: AuthedRequest, res) => {
   const r = await prisma.fieldRequest.findFirst({ where: { id: req.params.id, userId: req.userId! } });
   if (!r) return res.status(404).json({ error: "request not found" });
+  if (!r.resolvedAt && askExpired(r.requestedAt)) {
+    return res.status(409).json({ error: ASK_EXPIRED_ERROR });
+  }
   const value = await prisma.profileValue.findUnique({ where: { userId_key: { userId: req.userId!, key: r.key } } });
   if (value?.status !== "confirmed") return res.status(409).json({ error: "fill it in first" });
   await prisma.fieldRequest.update({ where: { id: r.id }, data: { resolvedAt: new Date() } });
@@ -263,8 +339,10 @@ meRouter.post("/files/:id/complete", async (req: AuthedRequest, res) => {
   const previous = await prisma.profileValue.findUnique({ where: { userId_key: { userId: req.userId!, key: file.fieldKey } } });
   await removeValue(req.userId!, file.fieldKey);
   const value: FileValue = { fileId: file.id, filename: file.filename, contentType: file.contentType, size: file.size, sha256 };
-  await prisma.profileValue.create({ data: { userId: req.userId!, key: file.fieldKey, value: value as object } });
-  if (previous?.status !== "confirmed") await resolveRequests(req.userId!, file.fieldKey);
+  // A new file starts not approved; a replacement keeps the detail's approval.
+  const status = previous?.status === "confirmed" ? "confirmed" : "held";
+  await prisma.profileValue.create({ data: { userId: req.userId!, key: file.fieldKey, value: value as object, status } });
+  if (status === "confirmed" && previous?.status !== "confirmed") await resolveRequests(req.userId!, file.fieldKey);
   res.json({ value });
 });
 
@@ -358,7 +436,11 @@ meRouter.get("/sites", async (req: AuthedRequest, res) => {
     allowedAt: r.allowedAt,
   });
   res.json({
-    pending: rows.filter((r) => !r.allowedAt && !r.declinedAt && !r.partner.revokedAt).map(describeSite),
+    // Only what the person can still answer. One that ran out keeps its place
+    // in the history, where the agent's attempt reads "unanswered".
+    pending: rows
+      .filter((r) => !r.allowedAt && !r.declinedAt && !r.partner.revokedAt && !askExpired(r.requestedAt))
+      .map(describeSite),
     allowed: rows.filter((r) => r.allowedAt).map(describeSite),
   });
 });
@@ -370,6 +452,12 @@ async function ownSite(req: AuthedRequest) {
 meRouter.post("/sites/:id/allow", async (req: AuthedRequest, res) => {
   const row = await ownSite(req);
   if (!row) return res.status(404).json({ error: "site not found" });
+  // Too late: the sign-in this was asked for is dead, so allowing now would
+  // grant lasting trust from an ask the person can no longer see the shape of.
+  // The agent raises a fresh one when it tries again.
+  if (!row.allowedAt && !row.declinedAt && askExpired(row.requestedAt)) {
+    return res.status(409).json({ error: ASK_EXPIRED_ERROR });
+  }
   if (!row.allowedAt) {
     await prisma.siteApproval.update({ where: { id: row.id }, data: { allowedAt: new Date(), declinedAt: null } });
     await prisma.auditLog.create({
@@ -390,6 +478,11 @@ meRouter.post("/sites/:id/decline", async (req: AuthedRequest, res) => {
   const row = await ownSite(req);
   if (!row) return res.status(404).json({ error: "site not found" });
   if (row.allowedAt) return res.status(409).json({ error: "already allowed; remove it instead" });
+  // Declining a dead ask is refused for the same reason as allowing one: it is
+  // an answer to a question that is no longer being put.
+  if (!row.declinedAt && askExpired(row.requestedAt)) {
+    return res.status(409).json({ error: ASK_EXPIRED_ERROR });
+  }
   await prisma.siteApproval.update({ where: { id: row.id }, data: { declinedAt: new Date() } });
   await prisma.auditLog.create({
     data: { userId: req.userId!, partnerId: row.partnerId, action: "site_declined", result: "denied", reason: "user_requested", metadata: {} },

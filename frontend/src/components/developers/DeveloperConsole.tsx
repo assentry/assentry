@@ -27,7 +27,7 @@ import { clearDevToken, devApi, getDevToken, type DeclaredField, type Developer,
 import { FIELD_TYPES, TYPE_LABELS, useStandardFields, type FieldType } from "../../lib/profileFields";
 import { Logo } from "../Logo";
 import { DOC_SECTIONS, DocsArticle } from "./DeveloperDocs";
-import { Badge, Button, Card, EmptyState, Input, Label, Select } from "../ui";
+import { Badge, Button, Card, EmptyState, Input, Label, Select, TypeChip } from "../ui";
 
 interface RevealedKey {
   appName: string;
@@ -228,7 +228,7 @@ export function DeveloperConsole() {
             ))}
           </div>
         </aside>
-        <main className="mx-auto w-full max-w-4xl px-4 py-8 sm:px-8">
+        <main className="w-full px-4 py-8 sm:px-8">
           {error ? (
             <p className="text-sm text-rose-300">{error}</p>
           ) : (
@@ -267,7 +267,12 @@ export function DeveloperConsole() {
     <div className="flex min-h-screen flex-col bg-navy-950 lg:flex-row">
       {/* Mobile top bar */}
       <header className="flex items-center justify-between border-b border-white/10 bg-navy-900 px-4 py-3 lg:hidden">
-        <ConsoleBrand />
+        <ConsoleBrand
+          onHome={() => {
+            go({ kind: "apps" });
+            setMobileOpen(false);
+          }}
+        />
         <button onClick={() => setMobileOpen(true)} className="rounded-md p-1.5 text-slate-400 hover:bg-white/5" aria-label="Open menu">
           <Menu className="h-5 w-5" />
         </button>
@@ -289,9 +294,7 @@ export function DeveloperConsole() {
           <h2 className="text-sm font-medium text-slate-400">{title}</h2>
         </header>
         <main
-          className={`mx-auto px-4 py-6 sm:px-8 sm:py-8 ${
-            view.kind === "docs" ? "max-w-3xl" : view.kind === "app" && view.section === "details" ? "max-w-6xl" : "max-w-4xl"
-          }`}
+          className={`w-full px-4 py-6 sm:px-8 sm:py-8 ${view.kind === "docs" ? "mx-auto max-w-3xl" : ""}`}
         >
           {revealed && <RevealedKeyNotice revealed={revealed} onDismiss={() => setRevealed(null)} />}
 
@@ -439,10 +442,10 @@ function DocsView({
   );
 }
 
-function ConsoleBrand() {
+function ConsoleBrand({ onHome }: { onHome?: () => void }) {
   return (
     <div className="flex items-center gap-2">
-      <Logo />
+      <Logo onClick={onHome ?? (() => {})} label="Assentry: go to your apps" />
       <span className="rounded-full border border-white/30 bg-white/10 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-neutral-200">
         Developers
       </span>
@@ -484,7 +487,12 @@ function ConsoleSidebar({
   return (
     <div className="flex h-full flex-col">
       <div className="mb-8 flex items-center justify-between px-2">
-        <ConsoleBrand />
+        <ConsoleBrand
+          onHome={() => {
+            go({ kind: "apps" });
+            onClose();
+          }}
+        />
         <button onClick={onClose} className="rounded-md p-1 text-slate-400 hover:bg-white/5 lg:hidden" aria-label="Close menu">
           <X className="h-5 w-5" />
         </button>
@@ -1326,13 +1334,6 @@ function DeclaredFieldsEditor({ app, onSaved }: { app: DeveloperApp; onSaved: ()
   );
 }
 
-function TypeChip({ type }: { type: FieldType }) {
-  return (
-    <span className="inline-flex whitespace-nowrap rounded-md border border-white/15 bg-white/5 px-2 py-0.5 text-xs font-medium text-slate-200">
-      {TYPE_LABELS[type]}
-    </span>
-  );
-}
 
 function RequiredToggle({ value, onChange }: { value: boolean; onChange: (v: boolean) => void }) {
   return (

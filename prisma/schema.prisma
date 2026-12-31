@@ -23,15 +23,47 @@ model User {
   // sessions at once ("log out everywhere").
   sessionVersion Int @default(0)
 
-  agents        Agent[]
-  grants        Grant[]
-  auditLogs     AuditLog[]
-  profileValues ProfileValue[]
-  customFields  UserField[]
-  fieldRequests FieldRequest[]
-  files         StoredFile[]
-  siteApprovals SiteApproval[]
+  // The person's photo, shown in the Assentry app only (never shared with sites).
+  avatarFileId String?
+
+  // Reaching the person when an agent is waiting on them (lib/reach.ts).
+  // Minutes from when the agent started waiting until each step. Ringing
+  // and email are off until the person turns them on. Quiet hours ("22:00"
+  // to "07:00", in their time zone) hold back urgent alerts and rings.
+  reachNotifyAfter Int     @default(1)
+  reachUrgentAfter Int     @default(10)
+  reachRing        Boolean @default(false)
+  reachRingEvery   Int     @default(3)
+  reachRingTone    String  @default("chime")
+  reachEmail       Boolean @default(false)
+  reachEmailAfter  Int     @default(60)
+  reachQuietStart  String?
+  reachQuietEnd    String?
+  timeZone         String?
+
+  // Telling the person what their agents did, as it happens, whether or not
+  // anything is waiting on them (lib/activityNotices.ts).
+  // "off", "important" (access gained or lost, sign-ins, sites) or "all".
+  activityNotices  String    @default("important")
+  // How far through the history the person has been told, and when they were
+  // last told. The first keeps a notification from repeating, the second keeps
+  // a busy agent from ringing a phone every few seconds.
+  activityToldUpTo DateTime?
+  activityToldAt   DateTime?
+
+  agents             Agent[]
+  grants             Grant[]
+  auditLogs          AuditLog[]
+  profileValues      ProfileValue[]
+  customFields       UserField[]
+  fieldRequests      FieldRequest[]
+  files              StoredFile[]
+  siteApprovals      SiteApproval[]
+  permissionRequests PermissionRequest[]
   emailVerifications EmailVerification[]
+  appSessions        AppSession[]
+  devices            Device[]
+  nudges             Nudge[]
 }
 
 // One profile detail's value. `key` is a standard key ("email"), a person's
@@ -78,8 +110,14 @@ model FieldRequest {
   partner    Partner   @relation(fields: [partnerId], references: [id], onDelete: Cascade)
   key        String // profile key, as in ProfileValue
   required   Boolean
-  createdAt  DateTime  @default(now())
-  resolvedAt DateTime?
+  // The agent whose sign-in made the site ask, so the person's rules for that
+  // agent (muted, may ring) cover the request too (lib/reach.ts).
+  agentId     String?
+  createdAt   DateTime  @default(now())
+  // When it was last asked. Every sign-in that asks again resets it, so each
+  // attempt is reached on its own (lib/reach.ts times from this).
+  requestedAt DateTime  @default(now())
+  resolvedAt  DateTime?
 
   @@unique([userId, partnerId, key])
 }
@@ -135,7 +173,7 @@ model Agent {
   // generated for or shown to a human. Null between consent and token
   // exchange (the brief window while the AI client completes the OAuth
   // dance).
-  secretHash String? @unique
+  secretHash       String?   @unique
   // Access tokens are short-lived; the AI client renews them with a
   // single-use refresh token, which is replaced on every use.
   accessExpiresAt  DateTime?
@@ -144,8 +182,13 @@ model Agent {
   // The OAuth client this connection was made through; only it may renew.
   oauthClientId    String?
 
-  grants    Grant[]
-  auditLogs AuditLog[]
+  // The person's say over how this agent may reach them (lib/reach.ts).
+  mayRing Boolean @default(true)
+  muted   Boolean @default(false)
+
+  grants            Grant[]
+  auditLogs         AuditLog[]
+  permissionRequest PermissionRequest?
 }
 
 // The authorisation a user grants to an agent: which data may be disclosed,
@@ -163,6 +206,9 @@ model Grant {
   consentedFields String[]  @default([]) // profile fields this grant may disclose, e.g. ["name","email","resume"]
   expiresAt       DateTime
   revokedAt       DateTime?
+  // Set when the person brings an expired or revoked permission back. Passes
+  // issued before it stay dead, so renewing never revives an old sign-in.
+  renewedAt       DateTime?
   createdAt       DateTime  @default(now())
 
   auditLogs      AuditLog[]
@@ -213,13 +259,13 @@ model OAuthAuthorizationCode {
 // audiences with different trust boundaries, and their session tokens are
 // not interchangeable (see lib/developerAuth.ts).
 model Developer {
-  id           String   @id @default(uuid())
-  email        String   @unique
-  passwordHash String
-  name         String?
-  createdAt    DateTime @default(now())
+  id             String   @id @default(uuid())
+  email          String   @unique
+  passwordHash   String
+  name           String?
+  createdAt      DateTime @default(now())
   // See User.sessionVersion.
-  sessionVersion Int @default(0)
+  sessionVersion Int      @default(0)
 
   partners Partner[]
 }
@@ -265,10 +311,11 @@ model Partner {
   // somewhere unregistered.
   linkRedirectUris String[] @default([])
 
-  auditLogs        AuditLog[]
-  accountLinkCodes AccountLinkCode[]
-  signInRequests   SignInRequest[]
-  siteApprovals    SiteApproval[]
+  auditLogs          AuditLog[]
+  accountLinkCodes   AccountLinkCode[]
+  signInRequests     SignInRequest[]
+  siteApprovals      SiteApproval[]
+  permissionRequests PermissionRequest[]
 }
 
 // Case 2 from STRATEGY.md's "what 'the agent logs in' actually means":
@@ -319,27 +366,27 @@ model AuditLog {
 // Assentry connection (MCP approve_sign_in), which is what ties the request
 // to a person's grant; the site then collects it, once, server-to-server.
 model SignInRequest {
-  id          String    @id @default(uuid())
+  id                String    @id @default(uuid())
   // SHA-256 of the code; the code itself is only ever returned to the site
   // once, when it's issued, so a database leak exposes no live codes.
-  codeHash    String    @unique
-  partnerId   String
-  partner     Partner   @relation(fields: [partnerId], references: [id])
-  grantId     String?
-  grant       Grant?    @relation(fields: [grantId], references: [id])
-  approvedAt  DateTime?
+  codeHash          String    @unique
+  partnerId         String
+  partner           Partner   @relation(fields: [partnerId], references: [id])
+  grantId           String?
+  grant             Grant?    @relation(fields: [grantId], references: [id])
+  approvedAt        DateTime?
   // SHA-256 of the one-time secret returned to the agent on approval. The
   // agent hands the secret to the site in the browser session it is driving;
   // the site presents it when collecting. A browser that never received it
   // cannot collect, which is what stops an approved code being redeemed by
   // whoever planted it.
   collectSecretHash String?
-  collectedAt DateTime?
+  collectedAt       DateTime?
   // Set when the person ends this sign-in from the Sign-ins screen; the
   // credential issued for it carries this request's id and stops working.
-  endedAt     DateTime?
-  expiresAt   DateTime
-  createdAt   DateTime  @default(now())
+  endedAt           DateTime?
+  expiresAt         DateTime
+  createdAt         DateTime  @default(now())
 
   @@index([grantId])
 }
@@ -403,6 +450,31 @@ model SiteApproval {
   @@unique([userId, partnerId])
 }
 
+// An agent tried to act for the person without an active permission (it ran
+// out, was revoked, or was never set up). Instead of just failing, the person
+// is asked in the app, and reached like anything else waiting (lib/reach.ts).
+// Renewing or setting up the agent's permission answers it, and the sign-in
+// that was held goes through; declining refuses it. One per agent: asking
+// again while it's waiting keeps the original time, so rings aren't restarted.
+model PermissionRequest {
+  id              String    @id @default(uuid())
+  userId          String
+  user            User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  agentId         String    @unique
+  agent           Agent     @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  // The site it was trying to use, shown to the person.
+  partnerId       String?
+  partner         Partner?  @relation(fields: [partnerId], references: [id], onDelete: SetNull)
+  // The sign-in held while the person decides (an agent that never had a
+  // permission has none to point it at yet).
+  signInRequestId String?
+  requestedAt     DateTime  @default(now())
+  answeredAt      DateTime?
+  declinedAt      DateTime?
+
+  @@index([userId])
+}
+
 // Proof that the person controls the email address they share with sites.
 // A shared "email" detail is released only if a row here matches that exact
 // address with verifiedAt set, so changing the address needs a new check.
@@ -419,4 +491,78 @@ model EmailVerification {
   createdAt  DateTime  @default(now())
 
   @@index([userId, email])
+}
+
+// A signed-in Assentry app on a phone. The app keeps people signed in: it
+// holds a long-lived refresh token (only its hash is stored) and swaps it for
+// a short access token when needed. Each swap replaces the refresh token; the
+// one before it keeps working for two minutes, so a retried request can't
+// sign anyone out, and using it after that ends the session (it was copied).
+model AppSession {
+  id             String    @id @default(uuid())
+  userId         String
+  user           User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  refreshHash    String    @unique
+  previousHash   String?   @unique
+  rotatedAt      DateTime?
+  // The person's session version when this began; "log out everywhere" ends it.
+  sessionVersion Int
+  deviceName     String?
+  platform       String? // "ios" | "android"
+  createdAt      DateTime  @default(now())
+  lastUsedAt     DateTime  @default(now())
+  revokedAt      DateTime?
+  device         Device?
+
+  @@index([userId])
+}
+
+// Where to reach a signed-in app: its push addresses. One per app session,
+// removed when that session signs out.
+model Device {
+  id           String     @id @default(uuid())
+  userId       String
+  user         User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  appSessionId String     @unique
+  appSession   AppSession @relation(fields: [appSessionId], references: [id], onDelete: Cascade)
+  platform     String // "ios" | "android"
+  // iOS: APNs token for alerts, PushKit token for rings. Android: one FCM token for both.
+  pushToken    String?
+  voipToken    String?
+  // iOS 17.2 and later: where to send a push that puts the lock screen card up
+  // on a phone whose app isn't running.
+  liveStartToken String?
+  // The card now on that phone, so it can be rung without putting up anything new.
+  liveQuiet      Boolean  @default(false) // the build can be alerted without a sound
+  liveCardToken  String?
+  liveCardItemId String?
+  // "sandbox" for development builds, "production" for store builds (iOS).
+  apnsEnv      String     @default("production")
+  updatedAt    DateTime   @updatedAt
+
+  @@index([userId])
+}
+
+// One step the system took to reach a person about something an agent is
+// waiting on. Unique per thing and step, so nothing is ever sent twice.
+// Only the system creates these (lib/reach.ts); nothing a person or an agent
+// does can ring anyone directly.
+model Nudge {
+  id         String    @id @default(uuid())
+  userId     String
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  // What is waiting: "site" (SiteApproval), "request" (FieldRequest), "suggestion" (ProfileValue).
+  kind       String
+  // The waiting thing's id plus when it started waiting, so a new ask about the same thing starts afresh.
+  ref        String
+  itemId     String
+  step       String // "notify" | "urgent" | "ring" | "email"
+  agentId    String?
+  delivered  Boolean   @default(false)
+  // For rings: when the person answered or dismissed it in the app.
+  answeredAt DateTime?
+  createdAt  DateTime  @default(now())
+
+  @@unique([kind, ref, step])
+  @@index([userId, createdAt])
 }

@@ -78,7 +78,7 @@ export async function setValue(
   userId: string,
   key: string,
   raw: unknown,
-  opts: { source: "person" | "agent"; agentId?: string } = { source: "person" }
+  opts: { source: "person" | "agent"; agentId?: string; approved?: boolean } = { source: "person" }
 ): Promise<SetValueResult> {
   const def = await fieldDefFor(userId, key);
   if (!def) return { ok: false, error: "unknown detail", status: 404 };
@@ -91,13 +91,19 @@ export async function setValue(
 
   const existing = await prisma.profileValue.findUnique({ where: { userId_key: { userId, key } } });
   const wasMissing = existing?.status !== "confirmed";
-  let status = "confirmed";
+  // The person's own values are "confirmed" (approved: sites may receive it)
+  // or "held" (not approved: kept, never shared). New values start not
+  // approved; editing keeps the current approval unless they set it.
+  let status: string;
   if (opts.source === "agent") {
-    if (!wasMissing) {
+    if (existing && existing.status !== "suggested") {
       return { ok: false, error: "the person has already filled this in", status: 409 };
     }
     const user = await prisma.user.findUnique({ where: { id: userId }, select: { agentAutoFill: true } });
     status = user?.agentAutoFill ? "confirmed" : "suggested";
+  } else {
+    const approved = opts.approved ?? (existing ? existing.status !== "held" : false);
+    status = approved ? "confirmed" : "held";
   }
 
   await prisma.profileValue.upsert({
@@ -261,8 +267,8 @@ export async function requestMissingDetails(partner: Partner, grant: Grant): Pro
       out.push({ key: decl.key, label: def.label, type: def.type, required: decl.required, reason: "missing" });
       await prisma.fieldRequest.upsert({
         where: { userId_partnerId_key: { userId: grant.userId, partnerId: partner.id, key: pKey } },
-        create: { userId: grant.userId, partnerId: partner.id, key: pKey, required: decl.required },
-        update: { required: decl.required, resolvedAt: null },
+        create: { userId: grant.userId, partnerId: partner.id, key: pKey, required: decl.required, agentId: grant.agentId },
+        update: { required: decl.required, resolvedAt: null, agentId: grant.agentId, requestedAt: new Date() },
       });
       continue;
     }
@@ -279,8 +285,8 @@ export async function requestMissingDetails(partner: Partner, grant: Grant): Pro
         // Ask the person whether to share it with this site (one tap in the app).
         await prisma.fieldRequest.upsert({
           where: { userId_partnerId_key: { userId: grant.userId, partnerId: partner.id, key: pKey } },
-          create: { userId: grant.userId, partnerId: partner.id, key: pKey, required: decl.required },
-          update: { required: decl.required },
+          create: { userId: grant.userId, partnerId: partner.id, key: pKey, required: decl.required, agentId: grant.agentId },
+          update: { required: decl.required, agentId: grant.agentId, requestedAt: new Date() },
         });
       }
     }

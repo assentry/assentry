@@ -11,3 +11,14 @@ dist/
 # Claude Code session-local state, not part of the project.
 .claude/
 .uploads
+
+# Keys and credentials for push to the app: never committed. Apple's .p8 key,
+# and Firebase's service account JSON (downloaded as
+# <project>-firebase-adminsdk-<id>.json). Keep them outside the repo; the
+# server reads them from APNS_KEY and FCM_SERVICE_ACCOUNT_FILE.
+*.p8
+*-firebase-adminsdk-*.json
+service-account*.json
+# Any other env file; only the example is shared.
+.env.*
+!.env.example

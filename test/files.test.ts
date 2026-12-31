@@ -33,6 +33,10 @@ async function upload(token: string, bytes: Buffer, contentType = "image/png") {
   const put = await api().put(uploadPath(started.body.upload.url)).set("Content-Type", contentType).send(bytes);
   expect(put.status).toBe(200);
   const done = await api().post(`/me/files/${started.body.fileId}/complete`).set("Authorization", `Bearer ${token}`);
+  // New files start not approved; these tests share them, so approve.
+  if (done.status === 200) {
+    await api().post("/me/profile/values/photo/approval").set("Authorization", `Bearer ${token}`).send({ approved: true });
+  }
   return { started, done };
 }
 

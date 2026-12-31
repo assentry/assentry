@@ -7,11 +7,13 @@
   "main": "dist/index.js",
   "scripts": {
     "dev": "ts-node-dev --respawn --transpile-only src/index.ts",
+    "local": "bash scripts/local.sh",
     "build": "tsc -p .",
     "start": "node dist/index.js",
     "prisma:generate": "prisma generate",
     "prisma:migrate": "prisma migrate dev",
     "seed:partner": "ts-node scripts/seedPartner.ts",
+    "reach:demo": "ts-node scripts/reachDemo.ts",
     "test": "vitest run"
   },
   "dependencies": {

@@ -32,6 +32,12 @@
     border: 1px solid rgb(255 255 255 / 0.08);
     backdrop-filter: blur(16px);
   }
+  /* The blur makes each card its own layer, so a dropdown inside one would
+     open behind the next card. Lift the card while its dropdown is open. */
+  .glass:has([data-dropdown-open]) {
+    position: relative;
+    z-index: 30;
+  }
 
   .grid-texture {
     background-image:

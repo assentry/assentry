@@ -3,7 +3,10 @@ import { issueCredential } from "./credential";
 import { normaliseDomain } from "./domain";
 import { pairwiseAgentId, pairwiseUserId } from "./pairwise";
 import { requestMissingDetails, type MissingDetail } from "./profile";
+import { logAgentAttempt } from "./agentAttempt";
+import { askPersonForPermission } from "./permissionRequest";
 import { prisma } from "./prisma";
+import { ASK_TTL_MS } from "./askWindow";
 import { askPersonAboutSite, siteStatus } from "./siteApproval";
 
 // Codes are copied by agents, never typed by people, so they're long and
@@ -14,8 +17,9 @@ const PREFIX = "asq_";
 const ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ";
 const CODE_LENGTH = 52;
 const SIGN_IN_TTL_MS = 5 * 60 * 1000;
-// When the person first has to allow the site in the app, the code waits longer.
-const AWAITING_PERSON_TTL_MS = 10 * 60 * 1000;
+// When the person first has to allow the site in the app, the code waits as long
+// as the ask it is held for (lib/askWindow.ts), so the code and the ask die together.
+const AWAITING_PERSON_TTL_MS = ASK_TTL_MS;
 // A request approved just before it expired can still be collected briefly.
 const COLLECT_GRACE_MS = 60 * 1000;
 
@@ -97,7 +101,15 @@ export type ApproveOutcome =
       missing: MissingDetail[];
       awaitingPerson?: false;
     }
-  | { ok: true; siteName: string; siteDomain: string; collectSecret: string; awaitingPerson: true }
+  | {
+      ok: true;
+      siteName: string;
+      siteDomain: string;
+      collectSecret: string;
+      awaitingPerson: true;
+      /** What the person is being asked: to allow the site, or to renew the agent's permission. */
+      awaiting?: "site" | "permission";
+    }
   | { ok: false; error: "domain_mismatch"; codeDomain: string }
   | {
       ok: false;
@@ -112,11 +124,80 @@ export type ApproveOutcome =
     };
 
 /**
+ * The agent has no active permission: the sign-in is held (approved, with the
+ * secret the agent hands the site, but not collectable) and the person is asked
+ * to renew the agent's permission. Renewing lets the site collect it; declining
+ * refuses it (collectSignIn).
+ */
+async function holdForPermission(
+  request: { id: string; partnerId: string; expiresAt: Date; partner: { name: string; domain: string | null } },
+  agentId: string,
+  grantId: string | null,
+): Promise<ApproveOutcome> {
+  const agent = await prisma.agent.findUnique({ where: { id: agentId } });
+  if (!agent || agent.revokedAt) return { ok: false, error: "grant_not_found" };
+  const collectSecret = randomSecret();
+  const claimed = await prisma.signInRequest.updateMany({
+    where: { id: request.id, approvedAt: null },
+    data: {
+      approvedAt: new Date(),
+      grantId,
+      collectSecretHash: hashCode(collectSecret),
+      expiresAt: new Date(Math.max(request.expiresAt.getTime(), Date.now() + AWAITING_PERSON_TTL_MS)),
+    },
+  });
+  if (claimed.count === 0) return { ok: false, error: "code_already_used" };
+  await askPersonForPermission(agent.userId, agentId, { partnerId: request.partnerId, signInRequestId: request.id, grantId });
+  await prisma.auditLog.create({
+    data: {
+      userId: agent.userId,
+      agentId,
+      grantId,
+      partnerId: request.partnerId,
+      action: "sign_in_approved",
+      result: "allowed",
+      reason: "awaiting_permission",
+      metadata: { signInId: request.id },
+    },
+  });
+  return {
+    ok: true,
+    awaitingPerson: true,
+    awaiting: "permission",
+    collectSecret,
+    siteName: request.partner.name,
+    siteDomain: request.partner.domain!,
+  };
+}
+
+/**
  * The agent approves a site's sign-in code through its own Assentry
  * connection. This is what ties the request to a person: whichever agent
- * approves it, with which of that agent's grants.
+ * approves it, with which of that agent's grants. An attempt refused is logged
+ * for the person to see (a held one is logged as the held sign-in).
  */
 export async function approveSignIn(
+  agentId: string,
+  rawCode: string,
+  siteDomain: string,
+  grantId?: string
+): Promise<ApproveOutcome> {
+  const outcome = await approve(agentId, rawCode, siteDomain, grantId);
+  if (!outcome.ok) {
+    const request = await prisma.signInRequest.findUnique({
+      where: { codeHash: hashCode(normaliseCode(rawCode)) },
+      select: { partnerId: true },
+    });
+    await logAgentAttempt(agentId, "sign_in", outcome.error, {
+      partnerId: request?.partnerId ?? null,
+      grantId: grantId ?? null,
+      siteDomain: normaliseDomain(siteDomain) || siteDomain,
+    });
+  }
+  return outcome;
+}
+
+async function approve(
   agentId: string,
   rawCode: string,
   siteDomain: string,
@@ -141,16 +222,23 @@ export async function approveSignIn(
   if (grantId) {
     grant = await prisma.grant.findFirst({ where: { id: grantId, agentId } });
     if (!grant) return { ok: false, error: "grant_not_found" };
-    if (grant.revokedAt) return { ok: false, error: "grant_revoked" };
-    if (grant.expiresAt.getTime() < Date.now()) return { ok: false, error: "grant_expired" };
   } else {
     const active = await prisma.grant.findMany({
       where: { agentId, revokedAt: null, expiresAt: { gt: new Date() } },
     });
-    if (active.length === 0) return { ok: false, error: "grant_not_found" };
     if (active.length > 1) return { ok: false, error: "choose_grant" };
-    grant = active[0];
+    // No active permission: hold this sign-in on the one that ended last (none if it
+    // never had one) while the person is asked to renew it.
+    grant =
+      active[0] ??
+      (await prisma.grant.findFirst({ where: { agentId }, orderBy: [{ expiresAt: "desc" }] }));
   }
+  const grantActive = Boolean(grant && !grant.revokedAt && grant.expiresAt.getTime() > Date.now());
+  if (!grantActive) {
+    // Instead of failing, ask the person (in the app, then by ringing).
+    return holdForPermission(request, agentId, grant?.id ?? null);
+  }
+  grant = grant!;
 
   // Approving is not enough to collect. The agent gets this secret back and
   // hands it to the site in the browser session it is driving; the site
@@ -189,7 +277,7 @@ export async function approveSignIn(
     },
   });
   if (awaitingPerson) {
-    return { ok: true, awaitingPerson: true, collectSecret, siteName: request.partner.name, siteDomain: request.partner.domain };
+    return { ok: true, awaitingPerson: true, awaiting: "site", collectSecret, siteName: request.partner.name, siteDomain: request.partner.domain };
   }
 
   // Tell the agent what the site will get and what's missing; anything
@@ -223,7 +311,7 @@ export async function collectSignIn(
   });
   if (!request || !request.partner.domain || !request.partner.domainVerifiedAt) return { status: "not_found" };
   if (request.collectedAt) return { status: "already_collected" };
-  if (!request.approvedAt || !request.grant) {
+  if (!request.approvedAt) {
     return request.expiresAt.getTime() < Date.now()
       ? { status: "expired" }
       : { status: "pending", expiresAt: request.expiresAt };
@@ -236,6 +324,15 @@ export async function collectSignIn(
     return request.expiresAt.getTime() + COLLECT_GRACE_MS < Date.now()
       ? { status: "expired" }
       : { status: "pending", expiresAt: request.expiresAt, waitingFor: "handoff" };
+  }
+
+  // Held for a permission the person hasn't given yet (the agent never had one).
+  if (!request.grant) {
+    const asked = await prisma.permissionRequest.findFirst({ where: { signInRequestId: request.id } });
+    if (asked?.declinedAt) return { status: "denied", reason: "person_declined" };
+    return request.expiresAt.getTime() + COLLECT_GRACE_MS < Date.now()
+      ? { status: "expired" }
+      : { status: "pending", expiresAt: request.expiresAt, waitingFor: "person" };
   }
 
   const grant = request.grant;
@@ -254,9 +351,18 @@ export async function collectSignIn(
         },
       })
       .then(() => ({ status: "denied" as const, reason }));
-  if (grant.revokedAt) return deny("grant_revoked");
   if (grant.agent.revokedAt) return deny("agent_revoked");
-  if (grant.expiresAt.getTime() < Date.now()) return deny("grant_expired");
+  if (grant.revokedAt || grant.expiresAt.getTime() < Date.now()) {
+    // The person is being asked to renew it: wait for them, unless they said no.
+    const asked = await prisma.permissionRequest.findUnique({ where: { agentId: grant.agentId } });
+    if (asked?.declinedAt && asked.declinedAt >= request.approvedAt) return deny("person_declined");
+    if (asked && !asked.answeredAt && !asked.declinedAt) {
+      return request.expiresAt.getTime() + COLLECT_GRACE_MS < Date.now()
+        ? { status: "expired" }
+        : { status: "pending", expiresAt: request.expiresAt, waitingFor: "person" };
+    }
+    return deny(grant.revokedAt ? "grant_revoked" : "grant_expired");
+  }
 
   const site = await siteStatus(grant.userId, partnerId);
   if (site === "declined") return deny("person_declined");

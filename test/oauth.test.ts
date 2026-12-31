@@ -148,18 +148,66 @@ describe("connecting an AI (OAuth 2.1 + PKCE)", () => {
     expect(forged.status).toBe(403);
   });
 
-  it("shows who is signed in and where the connection goes, and doesn't pre-select replacing a connection", async () => {
+  it("shows who is signed in and where the connection goes", async () => {
     const user = await signUpUser();
     const clientId = await register();
     const first = await connect(clientId, user, pkce().challenge);
-    await exchange(clientId, first.code, "x").catch(() => {});
-    // Make the first connection active so the page offers to replace it.
-    await prisma.agent.updateMany({ where: { userId: user.id }, data: { secretHash: crypto.randomBytes(8).toString("hex") } });
     const page = await first.browser.get("/oauth/authorize").query(first.params);
     expect(page.text).toContain(user.email);
     expect(page.text).toContain("claude.ai");
-    expect(page.text).toMatch(/name="replace_agent" value="" checked/);
-    expect(page.text).not.toMatch(/name="replace_agent" value="[0-9a-f-]{36}" checked/);
+  });
+
+  it("connects each AI once: several different AIs, but not the same one twice", async () => {
+    const user = await signUpUser();
+    const clientId = await register();
+    const { verifier, challenge } = pkce();
+    const first = await connect(clientId, user, challenge);
+    expect((await exchange(clientId, first.code, verifier)).status).toBe(200);
+
+    // Claude is taken: the page says so and won't let it be picked.
+    const page = await first.browser.get("/oauth/authorize").query(first.params);
+    expect(page.text).toMatch(/<option value="claude" disabled>Claude \(already connected\)<\/option>/);
+    const again = await first.browser
+      .post("/oauth/authorize")
+      .type("form")
+      .send({ ...first.params, decision: "approve", platform: "claude", csrf: csrfFrom(page.text) });
+    expect(again.status).toBe(409);
+
+    // A different AI is fine.
+    const chatgpt = await first.browser
+      .post("/oauth/authorize")
+      .type("form")
+      .send({ ...first.params, decision: "approve", platform: "chatgpt", csrf: csrfFrom(page.text) });
+    expect(chatgpt.status).toBe(302);
+
+    // Once Claude is disconnected, it can be connected again.
+    const claude = await prisma.agent.findFirstOrThrow({ where: { userId: user.id, platform: "claude", revokedAt: null, secretHash: { not: null } } });
+    await api().post(`/agents/${claude.id}/revoke`).set("Authorization", `Bearer ${user.token}`);
+    const reconnect = await connect(clientId, user, challenge);
+    expect((await exchange(clientId, reconnect.code, verifier)).status).toBe(200);
+  });
+
+  it("lists only connections that were completed", async () => {
+    const user = await signUpUser();
+    const clientId = await register();
+    const { verifier, challenge } = pkce();
+    const abandoned = await connect(clientId, user, challenge); // approved, but never finished
+    const list = () => api().get("/agents").set("Authorization", `Bearer ${user.token}`);
+    expect((await list()).body.agents).toEqual([]);
+    expect((await exchange(clientId, abandoned.code, verifier)).status).toBe(200);
+    expect((await list()).body.agents.map((a: { platform: string }) => a.platform)).toEqual(["claude"]);
+  });
+
+  it("refuses the second of two connects of the same AI started together", async () => {
+    const user = await signUpUser();
+    const clientId = await register();
+    const { verifier, challenge } = pkce();
+    const a = await connect(clientId, user, challenge);
+    const b = await connect(clientId, user, challenge);
+    expect((await exchange(clientId, a.code, verifier)).status).toBe(200);
+    const second = await exchange(clientId, b.code, verifier);
+    expect(second.status).toBe(400);
+    expect(second.body.error).toBe("invalid_grant");
   });
 
   it("serves its pages so they can't be framed by another site", async () => {

@@ -14,6 +14,8 @@ export interface GrantCredentialPayload {
   site: string;
   /** The sign-in it came from, if any, so the person can end that sign-in alone. */
   signInId?: string;
+  /** When it was issued (read back from the token; set by signing). */
+  issuedAt?: Date;
 }
 
 export async function issueCredential(payload: GrantCredentialPayload, expiresAt: Date): Promise<string> {
@@ -43,11 +45,14 @@ export async function decodeCredential(credential: string): Promise<GrantCredent
       algorithms: [CREDENTIAL_ALGORITHM],
       issuer: CREDENTIAL_ISSUER,
     }) as jwt.JwtPayload & { gid?: unknown; sid?: unknown };
+    // Every pass we sign carries iat; one without it can't be placed in time, so it's refused.
+    if (typeof payload.iat !== "number") return null;
     if (typeof payload.gid !== "string" || typeof payload.aud !== "string") return null;
     return {
       grantId: payload.gid,
       site: payload.aud,
       ...(typeof payload.sid === "string" ? { signInId: payload.sid } : {}),
+      issuedAt: new Date(payload.iat * 1000),
     };
   } catch {
     return null;

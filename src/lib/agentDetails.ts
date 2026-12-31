@@ -2,6 +2,7 @@ import { normaliseDomain } from "./domain";
 import { siteKey } from "./fields";
 import { prisma } from "./prisma";
 import { fieldDefFor, keyKind, setValue } from "./profile";
+import { siteName } from "./reach";
 
 // What an agent can do about details sites asked for: see the open requests
 // for the person it acts for, and suggest values. It never reads the
@@ -26,14 +27,14 @@ export async function listOpenRequests(agentId: string) {
     if (!def) continue;
     const value = await prisma.profileValue.findUnique({ where: { userId_key: { userId, key: r.key } } });
     out.push({
-      site: `${r.partner.name} (${r.partner.domain})`,
+      site: siteName(r.partner),
       siteDomain: r.partner.domain,
       key: keyKind(r.key) === "site" ? r.key.split(":")[2] : r.key,
       label: def.label,
       type: def.type,
       ...(def.options?.length ? { options: def.options } : {}),
       required: r.required,
-      status: value?.status === "confirmed" ? "filled in, waiting for the person to allow sharing" : value?.status === "suggested" ? "suggestion waiting for the person" : "not filled in",
+      status: value?.status === "confirmed" ? "filled in, waiting for the person to allow sharing" : value?.status === "suggested" ? "suggestion waiting for the person" : value?.status === "held" ? "filled in, but the person hasn't approved sharing it" : "not filled in",
     });
   }
   return out;

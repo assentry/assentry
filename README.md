@@ -1,3 +1,10 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset=".github/assets/logo-dark.png">
+    <img alt="Assentry" src=".github/assets/logo-light.png" width="320">
+  </picture>
+</p>
+
 # Assentry core
 
 Identity, grant, verification, audit, partner SDK and OAuth-connected agent access for Assentry: the first build slice per `STRATEGY.md` §9 and the locked agent-integration model.
@@ -23,6 +30,14 @@ Partner sites integrate via `@assentry/sdk` ([separate public repo](https://gith
 See `scripts/test-oauth-flow.mjs` for a script that plays the real MCP client role end-to-end with no shortcuts (dynamic registration, login, consent, PKCE'd token exchange, and real MCP tool calls over the remote transport), useful for verifying the backend without a real AI client. `scripts/test-account-link.mjs` does the same for the account-linking flow.
 
 ## Quickstart
+
+With Docker running, one command starts the database, the API and the website on your computer:
+
+```bash
+npm run local   # website http://localhost:3000, API http://localhost:4000; Ctrl+C stops it
+```
+
+Verification codes are printed in that terminal instead of being emailed. Or step by step:
 
 ```bash
 npm install
