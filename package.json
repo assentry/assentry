@@ -1,18 +1,19 @@
 {
   "name": "assentry-core",
   "version": "0.1.0",
+  "license": "MIT",
   "private": true,
   "description": "Assentry identity, grant, verification and audit core service",
   "main": "dist/index.js",
   "scripts": {
-    "dev": "ts-node-dev --respawn --transpile-only src/index.ts",
+    "dev": "tsx watch src/index.ts",
     "local": "bash scripts/local.sh",
     "build": "tsc -p .",
     "start": "node dist/index.js",
     "prisma:generate": "prisma generate",
     "prisma:migrate": "prisma migrate dev",
-    "seed:partner": "ts-node scripts/seedPartner.ts",
-    "reach:demo": "ts-node scripts/reachDemo.ts",
+    "seed:partner": "tsx scripts/seedPartner.ts",
+    "reach:demo": "tsx scripts/reachDemo.ts",
     "test": "vitest run"
   },
   "dependencies": {
@@ -40,8 +41,7 @@
     "@types/supertest": "^7.2.1",
     "prisma": "^5.19.0",
     "supertest": "^7.3.2",
-    "ts-node": "^10.9.2",
-    "ts-node-dev": "^2.0.0",
+    "tsx": "^4.23.16",
     "typescript": "^5.5.4",
     "vitest": "^5.1.0"
   }
